@@ -626,7 +626,6 @@ def 노트_정리는_성적으로_자동_판단():
         tl.CORE = Path(d) / "core.json"
         try:
             tl.set_core("US", [{"text": "옛 노트"}]); tl.set_core("US", [{"text": "새 노트"}])
-            t0 = tl.core("US")["t"]
             mk = lambda r, t: {"closed": True, "exits": [{"t": t}], "pnl_pct": r, "features": {"mkt": "US"}}
             tl._load = lambda: {"trades": [mk(0.5, "2000-01-01 00:00:00")] * 30 + [mk(-1.5, "2999-01-01 00:00:00")] * 10}
             assert tl.core_check("US") == "" and tl.core("US")["items"][0]["text"] == "새 노트", "10건만 쌓였는데 판단함"

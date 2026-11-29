@@ -2582,7 +2582,7 @@ def verify_text(market: str) -> str:
                          f" · {(b.get('replay') or {}).get('verdict', '')}")
     try:
         rs = tl.rebound_stats(market)
-        r, p = rs["rebound"], rs["plain"]
+        r = rs["rebound"]
         ss = rs.get("since") or {}
         lines.append(f"🔄 실제 2호 진입 비교: 반등 확인 {ss['rebound']['text']} (전체 {r['n']}/{rs['goal_n']}건) / 기존 {ss['plain']['text']}")
     except Exception as e:
