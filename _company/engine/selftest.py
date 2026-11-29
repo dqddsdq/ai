@@ -618,6 +618,27 @@ def 과거_장_복습은_그시점_정보만_채점하고_한번만():
 
 
 @case
+def 노트_정리는_성적으로_자동_판단():
+    from . import store
+    from . import tradelearn as tl
+    with tempfile.TemporaryDirectory() as d:
+        o = (tl.CORE, tl._load)
+        tl.CORE = Path(d) / "core.json"
+        try:
+            tl.set_core("US", [{"text": "옛 노트"}]); tl.set_core("US", [{"text": "새 노트"}])
+            t0 = tl.core("US")["t"]
+            mk = lambda r, t: {"closed": True, "exits": [{"t": t}], "pnl_pct": r, "features": {"mkt": "US"}}
+            tl._load = lambda: {"trades": [mk(0.5, "2000-01-01 00:00:00")] * 30 + [mk(-1.5, "2999-01-01 00:00:00")] * 10}
+            assert tl.core_check("US") == "" and tl.core("US")["items"][0]["text"] == "새 노트", "10건만 쌓였는데 판단함"
+            tl._load = lambda: {"trades": [mk(0.5, "2000-01-01 00:00:00"), mk(0.3, "2000-01-01 00:00:00")] * 15
+                                + [mk(-1.5, "2999-01-01 00:00:00"), mk(-1.2, "2999-01-01 00:00:00")] * 12}
+            assert "되돌림" in tl.core_check("US") and tl.core("US")["items"][0]["text"] == "옛 노트", "확실히 나빠졌는데 안 되돌림"
+        finally:
+            tl.CORE, tl._load = o
+            store._cache.pop(str(Path(d) / "core.json"), None)
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

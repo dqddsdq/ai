@@ -238,7 +238,7 @@ def calib_p(market: str | None, p: float) -> float:
 def review(market: str) -> list[str]:
     """매일 복기 때: 세 가지 다시 계산 → 바뀐 것만 알림 문구"""
     out = []
-    for fn in (veto_review, bucket_review, calib_review):
+    for fn in (veto_review, bucket_review, calib_review, tl.core_check):
         try:
             m = fn(market)
             if m:

@@ -6,7 +6,7 @@
         → 마지막 투표에서 3명 중 2명 이상 찬성(정리 담당은 자기 초안에 찬성)한 항목만 핵심 노트
         → 둘 다 반대한 항목은 '의견 갈림' 으로 따로 보여 주고 핵심 노트엔 안 넣음
 - 결과: AI 들이 판단할 때 읽는 공유 노트가 '최근 교훈 n개' → '핵심 노트 + 그 뒤 새 교훈' 으로 (tradelearn.lessons_text)
-- 원본 교훈은 지우지 않음 · 채팅 '📒 노트 정리 회의' 에 대화 전체 + [되돌리기] 카드
+- 원본 교훈은 지우지 않음 · 채팅 '📒 노트 정리 회의' 에 대화 전체 · 되돌리기는 성적으로 자동 판단(tradelearn.core_check)
 - 언제: 주말 공부 끝(설정 notes_council) · 🤖 학습·기록 화면 [지금 노트 정리]
 """
 
@@ -229,8 +229,9 @@ def post(market: str, r: dict) -> str | None:
         res += ["", "✅ 핵심 노트 (이제 AI 들이 판단할 때 이걸 읽어요):", *[f"{i + 1}. {n['text']} _(찬성 {n['votes']})_" for i, n in enumerate(r["agreed"])]]
     if r.get("split"):
         res += ["", "⚖️ 의견 갈림 (핵심 노트엔 안 넣음):", *[f"- {n['text']} — {n.get('why_not', '')[:160]}" for n in r["split"]]]
-    cards = [{"id": f"nu{market}{datetime.now(KST).strftime('%H%M%S')}", "type": "notes_undo", "market": market,
-              "label": f"📒 이번 노트 정리 되돌리기 ({flag})", "why": "그 전 핵심 노트로 돌아가요 (원본 교훈은 그대로)"}] if r.get("ok") else []
+    if r.get("ok"):   # 되돌리기는 사장님 버튼 대신 성적으로 자동 판단 (tradelearn.core_check)
+        res += ["", "🤖 이 정리는 성적으로 자동 판단해요: 정리 뒤 거래 20건↑ 쌓였을 때 정리 전보다 확실히 나빠졌으면 자동으로 되돌리고 알려 드려요."]
+    cards: list = []
     conv["messages"].append(msg("\n".join(res), **({"trade_actions": cards} if cards else {})))
     with web.CONV_LOCK:
         web.save_conv(conv)

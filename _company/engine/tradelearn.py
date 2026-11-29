@@ -928,6 +928,46 @@ def undo_core(market: str) -> dict:
     return {"ok": True, "message": "노트 정리를 되돌렸어요" + ("" if slot["cur"] else " (이제 최근 교훈을 그대로 읽어요)")}
 
 
+def core_check(market: str) -> str:
+    """📒 노트 정리 효과 자동 판단 (사장님 버튼 대신) — 정리한 뒤 같은 시장 끝난 거래(실전+가상) 20건↑이면
+    정리 전 최근 40건(최소 20건)과 비교: 평균 마이너스 · 0.5%p↑ 나쁨 · 우연 범위(표준오차 2배) 넘으면 자동으로 되돌림.
+    우연 범위면 60건까지 더 지켜보고 유지 확정. 바뀐 결과만 문구로"""
+    import math
+    cur = core(market)
+    if not cur or (cur.get("check") or {}).get("done"):
+        return ""
+    with _lock:
+        ts = [t for t in _load()["trades"] if t.get("closed") and t.get("exits") and _tm(t) == market]
+    after = [t for t in ts if t["exits"][-1]["t"] >= cur["t"]]
+    before = [t for t in ts if t["exits"][-1]["t"] < cur["t"]][-40:]
+    res, done, undo = "", False, False
+    if len(after) < 20:
+        res = f"효과 확인 중 (정리 뒤 {len(after)}/20건)"
+    elif len(before) < 20:
+        res, done = "비교할 이전 거래가 적어서 유지", True
+    else:
+        a_ = [float(t["pnl_pct"]) for t in after]; b_ = [float(t["pnl_pct"]) for t in before]
+        aa, ba = st.fmean(a_), st.fmean(b_)
+        se = math.sqrt(st.pvariance(a_) / len(a_) + st.pvariance(b_) / len(b_))
+        diff = aa - ba
+        ev = f"정리 전 {len(b_)}건 평균 {ba:+.2f}% → 정리 뒤 {len(a_)}건 {aa:+.2f}% (차이 {diff:+.2f}%p · 우연 범위 ±{2 * se:.2f}%p)"
+        if aa < 0 and diff < -0.5 and diff < -2 * se:
+            res, done, undo = f"나빠져서 자동으로 되돌림 ({ev})", True, True
+        elif len(after) >= 60 or diff >= 0:
+            res, done = f"유지 ({ev})", True
+        else:
+            res = f"판단 보류 — 차이가 아직 우연 범위 ({ev})"
+    with _lock:
+        d = store.load(CORE, lambda: {})
+        slot = (d.get(market) or {})
+        if slot.get("cur") and slot["cur"].get("t") == cur["t"]:
+            slot["cur"]["check"] = {"result": res, "done": done, "t": _now()}
+            store.save(CORE, d)
+    if undo:
+        undo_core(market)
+    return f"📒 노트 정리 효과: {res}" if done else ""
+
+
 def last_review_text(mode: str, market: str | None = None) -> str:
     with _lock:
         revs = [r for r in _load()["reviews"] if r["mode"] == mode and (not market or r.get("market", "US") == market)]

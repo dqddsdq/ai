@@ -612,9 +612,9 @@ def 노트_정리_회의는_서로_의견을_주고받고_다수가_동의한_�
         assert len(tl.lessons("US", 80)) == 8, "원본 교훈이 지워짐"
         conv = web.load_conv(r["conversation_id"])
         assert len(conv["messages"]) >= 6, len(conv["messages"])   # 안내 + 초안 + 투표 2 + 고침 + 투표 2 + 결과
-        card = conv["messages"][-1]["trade_actions"][0]
-        assert card["type"] == "notes_undo"
-        assert at.apply_action(card)["ok"] and not tl.core("US"), "되돌리기가 안 됨"
+        assert not conv["messages"][-1].get("trade_actions"), "되돌리기는 사장님 카드 대신 자동 판단"
+        assert "자동으로 되돌리고" in conv["messages"][-1]["content"]
+        assert tl.undo_core("US")["ok"] and not tl.core("US"), "되돌리기가 안 됨"
     finally:
         ag.SESSIONS_DIR = old_sd
     # 교훈이 적으면 회의 안 함
