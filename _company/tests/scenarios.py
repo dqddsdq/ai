@@ -769,6 +769,25 @@ def 실전_자격은_한달_목표_달성_상위_3명_매일_교체(at, picker, 
     assert arena.load("US")["live"] == [], "30일 지난 거래로 실전 자격"
 
 
+@case
+def 체크한_AI_하고만_대화(at, picker, tmp):
+    fresh(at, picker, tmp, arena_size=3)
+    from engine import ai_ask, arena
+    al = arena.load("US", 3)["alive"]; arena._save("US", arena.load("US", 3))
+    t = ai_ask.targets()
+    assert [x["key"] for x in t["lanes"]] == ["lane:swing", "lane:surge"] and len([x for x in t["league"] if x["market"] == "US"]) == 3, t
+    assert ai_ask.pick([], "q") is None, "아무것도 안 고르면 자동매매 팀"
+    assert ai_ask.pick(["lane:surge"], "q")["kind"] == "lane"
+    assert ai_ask.pick([f"arena:US:{al[1]['id']}"], "q")["kind"] == "arena"
+    w = ai_ask.pick(["lane:swing", f"arena:US:{al[0]['id']}", "arena:US:없는id", "이상한키"], "왜 손해야?")
+    assert w["kind"] == "pick" and w["names"] == ["1호 일반(스윙)", al[0]["name"]], w
+    sp = ai_ask.system_prompt(w)
+    assert al[0]["name"] in sp and al[2]["name"] not in sp.split("<record>")[0], "안 고른 AI 가 답할 사람 목록에 들어감"
+    import json as _j
+    parts = ai_ask.split_answers(_j.dumps({al[0]["name"]: "a", "1호 일반(스윙)": "b", al[2]["name"]: "안 고름"}, ensure_ascii=False), "US", names=w["names"])
+    assert [n for n, _ in parts] == ["1호 일반(스윙)", al[0]["name"]], parts
+
+
 def main() -> int:
     print("🧪 매매 흐름 시나리오 시험")
     at, picker, tmp, _ = setup()

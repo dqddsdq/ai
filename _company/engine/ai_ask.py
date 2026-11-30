@@ -130,12 +130,55 @@ def match(text: str) -> dict | None:
     return None
 
 
+def targets() -> dict:
+    """채팅 위 '대화 상대' 체크칸 목록: 1호·2호 + 시장별 리그 AI"""
+    from . import arena
+    from . import autotrade as at
+    out = {"lanes": [{"key": f"lane:{st_}", "name": n} for st_, n in at.LANES.items()], "league": []}
+    for m in at.markets():
+        try:
+            for a in arena.load(m)["alive"]:
+                out["league"].append({"key": f"arena:{m}:{a['id']}", "name": a["name"], "market": m,
+                                      "live": a["id"] in (arena.load(m).get("live") or [])})
+        except Exception:
+            pass
+    return out
+
+
+def pick(keys: list[str], question: str) -> dict | None:
+    """체크한 AI 들만 → who (1명이면 그 AI · 여러 명이면 'pick': 체크한 AI 전원이 각자 답)"""
+    from . import arena
+    from . import autotrade as at
+    lanes, league = [], []
+    for k in keys or []:
+        parts = str(k).split(":")
+        if parts[0] == "lane" and len(parts) == 2 and parts[1] in at.LANES:
+            lanes.append(parts[1])
+        elif parts[0] == "arena" and len(parts) == 3 and parts[1] in ("US", "KR"):
+            a = next((x for x in arena.load(parts[1])["alive"] if x["id"] == parts[2]), None)
+            if a:
+                league.append((parts[1], a["id"], a["name"]))
+    lanes = list(dict.fromkeys(lanes))
+    if not lanes and not league:
+        return None
+    mks = [m for m in at.markets()] or ["US"]
+    if len(lanes) == 1 and not league:
+        return {"kind": "lane", "style": lanes[0], "name": at.LANES[lanes[0]], "markets": mks, "question": question}
+    if len(league) == 1 and not lanes:
+        m, aid, name = league[0]
+        return {"kind": "arena", "id": aid, "name": name, "markets": [m], "ids": {m: aid}, "question": question}
+    names = [at.LANES[x] for x in lanes] + [n for _, _, n in league]
+    return {"kind": "pick", "name": " · ".join(names[:4]) + (f" 외 {len(names) - 4}" if len(names) > 4 else ""),
+            "lanes": lanes, "league": league, "names": names, "markets": sorted({m for m, _, _ in league}) or mks[:1],
+            "question": question}
+
+
 def everyone(market: str, question: str = "") -> dict:
     """리그 AI 전원에게 묻기 (리그 의견 대화방에서 이름 없이 물어도 이걸로)"""
     return {"kind": "all", "name": "AI 리그 전원", "markets": [market], "question": question}
 
 
-def split_answers(reply: str, market: str, team: bool = False) -> list[tuple[str, str]]:
+def split_answers(reply: str, market: str, team: bool = False, names: list[str] | None = None) -> list[tuple[str, str]]:
     """전원 답(JSON {이름: 답})을 AI 별로 · 못 읽으면 [] · team 이면 1호·2호 먼저"""
     from . import arena
     m = re.search(r"\{.*\}", reply or "", re.S)
@@ -143,6 +186,8 @@ def split_answers(reply: str, market: str, team: bool = False) -> list[tuple[str
         d = json.loads(m.group(0)) if m else {}
     except json.JSONDecodeError:
         return []
+    if names is not None:
+        return [(n, str(d[n]).strip()) for n in dict.fromkeys(names) if isinstance(d, dict) and str(d.get(n) or "").strip()]
     names = [a["name"] for a in arena.load(market)["alive"]]
     if team:
         from . import autotrade as at
@@ -234,6 +279,17 @@ def _arena_block(aid: str, m: str) -> str:
 
 def system_prompt(who: dict) -> str:
     """그 AI 이름으로 답할 때 쓸 지시문 + 근거 기록"""
+    if who["kind"] == "pick":   # ☑️ 체크한 AI 만, 전원이 각자 답
+        from . import autotrade as at
+        head = ("너는 이 앱 자동매매의 AI 들을 한 자리에서 연기한다. 사장님이 채팅 위에서 고른 AI 들에게만 물었다. "
+                "아래 AI 는 모두 각자 자기 이름으로 답한다 (1호·2호는 실제 매매, AI 리그는 가상 매매만). "
+                "각자 자기 성격·규칙·기록으로 2~4문장. 의견이 다르면 다르다고 솔직하게, 서로 덧붙이거나 반박해도 된다. "
+                "질문에 답만 하고, 묻지 않은 개선점·필요한 도구는 말하지 마라. "
+                "형식: JSON 한 덩어리 {\"이름\": \"답\", ...} 로만. 이름은 정확히: " + ", ".join(who["names"]))
+        mk0 = (who.get("markets") or ["US"])[0]
+        body = "\n\n".join(f"[{at.LANES[st_]}]\n" + _lane_block(st_, mk0)[:2500] for st_ in who["lanes"])
+        body += "\n\n" + "\n\n".join(f"[{n}]\n" + _arena_block(aid, m)[:1500] for m, aid, n in who["league"])
+        return head + "\n" + READ_ONLY + "\n\n<record>\n" + body[:24000] + "\n</record>"
     if who["kind"] == "team":
         from . import arena
         from . import autotrade as at

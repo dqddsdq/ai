@@ -395,6 +395,12 @@ button { cursor: pointer; }
 
 /* 입력창 */
 .composer-wrap { padding: 0 24px 18px; }
+.ask-to { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; }
+.ask-to:empty { display: none; }
+.ask-to button { border: 1px solid var(--line-strong); background: transparent; color: var(--muted); border-radius: 999px;
+  padding: 3px 10px; font-size: 12.5px; cursor: pointer; line-height: 1.5; }
+.ask-to button.on { background: var(--accent, #d97757); border-color: transparent; color: #fff; }
+.ask-to .sep { width: 1px; background: var(--line-strong); margin: 2px 2px; }
 .composer { max-width: 760px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line-strong);
   border-radius: 18px; box-shadow: var(--shadow); padding: 12px 12px 8px 16px; transition: border-color .15s; }
 .composer:focus-within { border-color: var(--faint); }
@@ -473,6 +479,7 @@ pre.result { background: var(--code-bg); border-radius: 10px; padding: 12px 14px
     <div class="scroll" id="chat-scroll" hidden><div class="column" id="messages"></div></div>
     <div class="composer-wrap" id="composer-home">
       <div class="composer" id="composer">
+        <div class="ask-to" id="ask-to" title="체크한 AI 하고만 대화해요 (아무것도 안 고르면 🤖 자동매매 팀)"></div>
         <div class="attach-row" id="attach-row"></div>
         <textarea id="input" rows="1" placeholder="무엇이든 물어보세요 — 오늘 뭐 샀어? 삼성전자 지금 어때? 손절 4%로 바꿔줘"></textarea>
         <div class="composer-row">
@@ -881,6 +888,7 @@ async function init() {
   const ideas = ["오늘 뭐 샀어? 왜?", "지금 성적 어때?", "삼성전자 지금 어때?", "엔비디아 차트 봐줘", "그림자 매매에서 더 나은 규칙 있어?", "손절 기준 조금 넓혀줘"];
   $("#chips").innerHTML = ideas.map(t => `<button class="chip">${esc(t)}</button>`).join("");
   document.querySelectorAll(".chip").forEach(c => c.onclick = () => { $("#input").value = c.textContent; send(); });
+  loadAskTo();
   newChat(); loadConvs(); show("chat"); loadTools(); refreshImpBadge(); initPhone(); api("/api/autotrade").then(tradeBadge).catch(() => {});
 }
 
@@ -1374,6 +1382,43 @@ $("#wb-min").onclick = () => work.setView("min");
 window.addEventListener("resize", () => work.drawLines());
 $("#wb-tasks").addEventListener("scroll", () => work.drawLines());
 
+// ☑️ 대화 상대 고르기: 아무것도 안 고르면 🤖 자동매매 팀 · 고르면 그 AI 들만 각자 답함 (읽기 전용)
+const askTo = { sel: new Set(), list: null };
+async function loadAskTo() {
+  try { askTo.sel = new Set(JSON.parse(store.get("ask_to", "[]") || "[]")); } catch { askTo.sel = new Set(); }
+  try { askTo.list = await api("/api/ai-list"); } catch { askTo.list = null; }
+  const all = allAskKeys();
+  askTo.sel = new Set([...askTo.sel].filter(k => all.includes(k)));   // 없어진 AI 는 빼기
+  renderAskTo();
+}
+function allAskKeys() {
+  const l = askTo.list || {};
+  return [...(l.lanes || []), ...(l.league || [])].map(x => x.key);
+}
+function saveAskTo() { try { store.set("ask_to", JSON.stringify([...askTo.sel])); } catch {} }
+function renderAskTo() {
+  const box = $("#ask-to"); if (!box) return;
+  const l = askTo.list; if (!l) { box.innerHTML = ""; return; }
+  const all = allAskKeys(), sel = askTo.sel;
+  const two = new Set((l.league || []).map(x => x.market)).size > 1;
+  const btn = (key, label, on, title = "") => `<button type="button" data-k="${esc(key)}" class="${on ? "on" : ""}" title="${esc(title)}">${label}</button>`;
+  box.innerHTML = btn("__team", "🤖 자동매매 팀", !sel.size, "설정 바꾸기·[적용] 카드·전체 상태 설명 (기본)")
+    + btn("__all", "👥 모두", sel.size && all.every(k => sel.has(k)), "1호·2호·리그 AI 전원이 각자 답해요")
+    + `<span class="sep"></span>`
+    + (l.lanes || []).map(x => btn(x.key, x.name.replace(/\(.*\)/, "").trim(), sel.has(x.key), x.name + " (실제 매매)")).join("")
+    + `<span class="sep"></span>`
+    + (l.league || []).map(x => btn(x.key, (x.live ? "💰" : "") + (two ? (x.market === "US" ? "🇺🇸" : "🇰🇷") : "") + esc(x.name), sel.has(x.key),
+        "AI 리그 · " + (x.live ? "실전 자격" : "가상 공부"))).join("");
+  box.querySelectorAll("button").forEach(b => b.onclick = () => {
+    const k = b.dataset.k;
+    if (k === "__team") sel.clear();
+    else if (k === "__all") { if (all.every(x => sel.has(x))) sel.clear(); else all.forEach(x => sel.add(x)); }
+    else sel.has(k) ? sel.delete(k) : sel.add(k);
+    saveAskTo(); renderAskTo();
+    $("#input").placeholder = sel.size ? `고른 AI ${sel.size}명에게 물어보세요 — 각자 자기 이름으로 답해요 (읽기 전용)` : "무엇이든 물어보세요 — 오늘 뭐 샀어? 삼성전자 지금 어때? 손절 4%로 바꿔줘";
+  });
+}
+
 async function send() {
   const text = input.value.trim();
   if ((!text && !attachments.length) || state.busy) return;
@@ -1392,7 +1437,7 @@ async function send() {
   try {
     await stream("/api/chat", {
       conversation_id: state.conv?.id, message: text, images, agent: "trader",
-      model: $("#model-select").value,
+      model: $("#model-select").value, ask_to: [...askTo.sel],
     }, {
       "*": (ev, d) => work.event(ev, d),
       meta: (m) => { gotAny = true; ai.status(""); state.conv = { ...(state.conv || {}), id: m.conversation_id, title: m.title, agent: m.agent }; ai.setWho(m); $("#top-title").textContent = m.title; },

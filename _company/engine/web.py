@@ -335,6 +335,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/" or path == "/index.html":
             return self._static("index.html", "text/html; charset=utf-8")
+        if path == "/api/ai-list":   # ☑️ 채팅 위 '대화 상대' 체크칸
+            from . import ai_ask
+            try:
+                return self._json(ai_ask.targets())
+            except Exception as e:
+                return self._json({"lanes": [], "league": [], "error": str(e)})
         if path in ("/api/autotrade", "/api/charts/auto"):   # ?market=US|KR (없으면 첫 시장)
             qd = dict(parse_qsl(urlparse(self.path).query))
             qm = qd.get("market")
@@ -585,7 +591,8 @@ class Handler(BaseHTTPRequestHandler):
         conv = load_conv(cid) if cid else new_conv(text)
         try:   # 🗣️ '1호야 …' · '@눌림목 …' 처럼 AI 를 부르면 그 AI 가 읽기 전용으로 답함
             from . import ai_ask
-            who = ai_ask.match(text)
+            who = ai_ask.pick(body.get("ask_to") or [], text) if body.get("ask_to") else None   # ☑️ 채팅 위에서 고른 AI 들
+            who = who or ai_ask.match(text)
             lm = re.search(r"-arena(US|KR)$", conv.get("id", ""))
             if who and who["kind"] == "all" and lm:   # 이름 없이 물으면 자동매매 봇 혼자 답함 · '다들 …' 만 리그 전원 (이 방의 시장)
                 who = ai_ask.everyone(lm.group(1), who["question"])
@@ -691,7 +698,7 @@ class Handler(BaseHTTPRequestHandler):
             reply = (f"**🗣️ {who['name']}**\n\n오늘 AI 지정 질문 한도({ai_ask.ASK_PER_DAY}번)를 다 썼어요. "
                      "내일 다시 물어보시거나, AI 이름 없이 물으면 자동매매 팀이 답해요.")
         else:
-            each = who["kind"] in ("all", "team")
+            each = who["kind"] in ("all", "team", "pick")
             self._send("status", {"text": f"🗣️ {who['name']} 기록 모으는 중..." + (" (전원 답을 한 번에 받아요)" if each else "")})
             if not each:   # 전원 답은 JSON 이라 다 받은 뒤 AI 별로 나눠 보여 줌
                 self._send("delta", {"text": head})
@@ -702,7 +709,8 @@ class Handler(BaseHTTPRequestHandler):
             except BaseException:
                 ai_ask.refund()   # 실패는 한도로 안 셈
                 raise
-            parts = ai_ask.split_answers(ans, who["markets"][0], team=who["kind"] == "team") if each else []
+            parts = ai_ask.split_answers(ans, who["markets"][0], team=who["kind"] == "team",
+                                         names=who.get("names") if who["kind"] == "pick" else None) if each else []
             try:   # 자료·도구 답을 한 AI 는 다음엔 안 물음
                 ai_ask.mark_tools(who, [n for n, a in parts if "🧰" in a] if each else ([who["name"]] if "🧰" in ans else []))
             except Exception:
