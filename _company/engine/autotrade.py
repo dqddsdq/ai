@@ -1094,6 +1094,70 @@ def _entry_filter_text(style: str, minutes, market: str, gate_mult: float, c: di
     return f"하락장 {rg} · 장 초반 {ow}"
 
 
+VOL_EDGES = [0, 3, 5, 10, 1e9]   # 📊 거래량 배수 구간 (학습 묶음과 같은 기준)
+REGIME_ORDER = ("급락", "약세", "약보합", "강보합", "강세", "모름")
+
+
+def _regime_tag(market: str, c: dict) -> tuple[str, float | None]:
+    """🌦️ 진입 시점 시장 국면 태그 (지수 오늘 등락률 기준 · 기록용)"""
+    try:
+        ich = extras.index_change(market)   # 5분 보관값
+    except Exception:
+        ich = None
+    if ich is None:
+        return "모름", None
+    if ich <= -float(c.get("regime_stop_pct", 3)):
+        tag = "급락"
+    elif ich <= -float(c.get("regime_half_pct", 1.5)):
+        tag = "약세"
+    elif ich < 0:
+        tag = "약보합"
+    elif ich < 1:
+        tag = "강보합"
+    else:
+        tag = "강세"
+    return tag, round(float(ich), 2)
+
+
+def _vol_bin(v) -> str:
+    """거래량 배수 → 구간 이름"""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return "값 없음"
+    for lo, hi in zip(VOL_EDGES[:-1], VOL_EDGES[1:]):
+        if lo <= v < hi:
+            return f"{lo:g}배+" if hi >= 1e9 else f"{lo:g}~{hi:g}배"
+    return "값 없음"
+
+
+def entry_regime_view(n: int = 200) -> dict:
+    """📊 거래량 배수 × 시장 국면 구간별 성적 (단타 · 태그 남긴 거래만 · 화면·채팅용)"""
+    m = config().get("market")
+    with tl._lock:
+        ts = [t for t in tl._load()["trades"] if t["closed"] and tl._tm(t) == m and tl._ts(t) == "surge"
+              and (t.get("features") or {}).get("regime")][-n:]
+    if not ts:
+        return {"text": "", "rows": []}
+    def _line(name, g):
+        s = tl._stats(g)
+        return f"{name} {s['n']}건 승률 {s['win_rate']}% 평균 {s['avg']:+.2f}%"
+    by_v, by_r, cross = {}, {}, {}
+    for t in ts:
+        f = t["features"]
+        vb, rg = _vol_bin(f.get("vol_mult")), str(f.get("regime"))
+        by_v.setdefault(vb, []).append(t); by_r.setdefault(rg, []).append(t); cross.setdefault((vb, rg), []).append(t)
+    v_order = [_vol_bin(lo) for lo in VOL_EDGES[:-1]] + ["값 없음"]
+    lines = [f"📊 진입 구간별 성적 (단타 최근 {len(ts)}건)",
+             "- 거래량: " + " · ".join(_line(k, by_v[k]) for k in v_order if k in by_v),
+             "- 국면: " + " · ".join(_line(k, by_r[k]) for k in REGIME_ORDER if k in by_r)]
+    big = sorted(((k, g) for k, g in cross.items() if len(g) >= 3), key=lambda x: tl._stats(x[1])["avg"])
+    if big:   # 3건↑ 묶음 중 가장 나쁜·좋은 조합
+        lines.append(f"- 가장 나쁜 조합: {_line(big[0][0][0] + '·' + big[0][0][1], big[0][1])}")
+        if len(big) > 1:
+            lines.append(f"- 가장 좋은 조합: {_line(big[-1][0][0] + '·' + big[-1][0][1], big[-1][1])}")
+    rows = [{"vol": k[0], "regime": k[1], **tl._stats(g)} for k, g in cross.items()]
+    return {"text": "\n".join(lines), "rows": rows, "n": len(ts)}
+
+
 def why_buy_text(feat: dict, est: dict | None, price: float, reason: str, ai_why: str = "") -> str:
     """📝 매수 근거를 수치로 (학습·복기용 · 절대 공란 아님)"""
     def _num(*ks):
@@ -2212,6 +2276,13 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 feat["why_buy"] = f"현재가 {price:g} | 규칙: {reason[:60]}" + (f" | 기대값 {float(est['ev']):+.2f}%" if est and isinstance(est.get("ev"), (int, float)) else "")
             feat["entry_filters"] = flt_txt   # 🧾 필터 적용 기록 (복기용)
             feat["why_buy"] = f"{feat.get('why_buy') or ''} | 필터: {flt_txt}"
+            try:   # 📊 진입 시점 거래량 배수·시장 국면 태그 (구간별 성적 비교용 · 매수엔 영향 없음)
+                vm = next((float(feat[k_]) for k_ in ("ratio", "vol_ratio") if isinstance(feat.get(k_), (int, float))
+                           and not isinstance(feat.get(k_), bool)), None)
+                feat["vol_mult"] = round(vm, 2) if vm is not None else None
+                feat["regime"], feat["regime_idx"] = _regime_tag(market, c)
+            except Exception:
+                feat.setdefault("regime", "모름")
             nnote = news.note(nw)
             if c["prob_sizing"] and est["ev"] < 0 and not (style == "surge" and not buy_live):   # 2호 가상 탐색은 1호 실전 한도를 안 깎음
                 with _lock:
@@ -2463,7 +2534,14 @@ def overview() -> dict:
             "brief": {m: _brief(m) for m in c["markets"]}, "lab": lab_overview(), "preflight": s.get("preflight") or {},
             "scorecard": _scorecard_safe(c, s), "gates": extras.gate_text(c["market"], s["day"]), "edge": _edge_text(c["market"]), "arena": _arena_ov(c["market"]), "arena_replay": _replay_text(c["market"]), "rules": extras.rule_history(8),
             "lanes": lanes_overview(c["market"]), "lessons": tl.lessons(c["market"], 10), "notes_core": tl.core(c["market"]),"halted_lane": s.get("halted_lane") or {},
-            "stop_slip": _stop_slip_safe()}
+            "stop_slip": _stop_slip_safe(), "entry_regime": _entry_regime_safe()}
+
+
+def _entry_regime_safe() -> dict:
+    try:   # 📊 거래량·국면 구간별 성적 (오류 나도 화면은 그대로)
+        return entry_regime_view()
+    except Exception as e:
+        return {"text": f"📊 진입 구간별 성적 계산 오류: {type(e).__name__}", "rows": []}
 
 
 def _stop_slip_safe() -> dict:
@@ -2960,6 +3038,9 @@ def _summary_one() -> str:
         ss = stop_slip_view().get("text")   # 🔻 손절 슬리피지 따로
         if ss:
             lines.append(ss)
+        er = entry_regime_view().get("text")   # 📊 거래량·국면 구간별 성적
+        if er:
+            lines.append(er)
     except Exception:
         pass
     vd = s.get("verify_daily") or {}
@@ -3614,7 +3695,7 @@ def _cross_review(day: str, market: str) -> str:
         return {"sym": t["sym"], "pnl": t["pnl_pct"], "exit": t.get("exit_kind"), "mfe": t["mfe"], "mae": t["mae"],
                 "why_buy": (f.get("why_buy") or f.get("ai_decide") or ""), "change": f.get("change"), "ratio": f.get("ratio"),
                 "from_high": f.get("from_high"), "pullback5": f.get("pullback5"), "run5": f.get("run5"), "ev": f.get("ev"),
-                "mode": t["mode"]}
+                "vol_mult": f.get("vol_mult"), "regime": f.get("regime"), "mode": t["mode"]}
     by = {LANES[st]: [_row(t) for t in ts if tl._ts(t) == st] for st in LANES}
     c = config()
     prompt = ("두 자동매매 AI 의 오늘 거래예요. " + " / ".join(f"{LANES[st]}: {lane_mode(c, st)}" for st in LANES) + "\n"

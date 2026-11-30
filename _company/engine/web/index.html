@@ -570,6 +570,7 @@ pre.result { background: var(--code-bg); border-radius: 10px; padding: 12px 14px
         <div id="gates" class="muted" style="margin-top:6px;font-size:13px"></div>
         <div id="edge" class="muted" style="margin-top:6px;font-size:13px"></div>
         <div id="stopslip" class="muted" style="margin-top:6px;font-size:13px;white-space:pre-line"></div>
+        <div id="entryregime" class="muted" style="margin-top:6px;font-size:13px;white-space:pre-line"></div>
         <div id="rules" class="tlog" style="margin-top:6px"></div>
         <div id="lessons" class="tlog" style="margin-top:8px"></div>
       </div>
@@ -1623,6 +1624,7 @@ async function renderTrade(fillForm = true) {
   $("#gates").textContent = d.gates || "🚧 오늘은 아직 걸러진 후보가 없어요";
   $("#edge").textContent = d.edge ? "🎯 판단 질 점검 — " + d.edge : "🎯 판단 질 점검: 기록이 쌓이면 AI 반대 검증·지는 구간 차단·승률 보정이 자동으로 돌아요";
   if ($("#stopslip")) $("#stopslip").textContent = (d.stop_slip || {}).text || "🔻 손절 슬리피지: 아직 손절 기록 없음";
+  if ($("#entryregime")) $("#entryregime").textContent = (d.entry_regime || {}).text || "📊 진입 구간별 성적: 거래량·국면 태그가 붙은 단타 거래가 끝나면 보여요";
   $("#rules").innerHTML = (d.rules || []).length ? `<div><b>🧮 자동 규칙 변경</b> <span class="muted">(하루 1번 · 같은 시장 20건↑ 쌓이고 우연 범위를 넘게 나빠졌을 때만 되돌림)</span></div>` + d.rules.map(x =>
     `<div>${esc(x.t.slice(5, 16))} ${x.revert ? "↩️ " : ""}${esc(Object.entries(x.after).map(([k, v]) => `${k} ${x.before[k]}→${v}`).join(", "))} <span class="muted">${esc(x.result || (x.checked ? "" : "효과 확인 중"))}</span></div>`).join("") : "";
   const pf = d.preflight || {};
