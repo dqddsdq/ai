@@ -1062,6 +1062,38 @@ WHY_KEYS = (("rb_pullback", "고점 후 눌림 {:.2f}%"), ("rb_from_low", "바�
             ("pullback5", "5분 되돌림 {:.2f}%"), ("run5", "5분 상승 {:+.2f}%"), ("vtrend_r", "거래량 추세 {:.2f}배"))
 
 
+def _entry_filter_text(style: str, minutes, market: str, gate_mult: float, c: dict) -> str:
+    """🧾 진입 직전 장 초반·하락장 필터 상태 한 줄 (통과한 매수만 여기 옴 · 기록용)"""
+    try:
+        ich = extras.index_change(market)   # 5분 보관값이라 추가 조회 거의 없음
+    except Exception:
+        ich = None
+    idx = f"지수 {ich:+.1f}%" if ich is not None else "지수 확인 실패"
+    if style != "surge":
+        rg = "꺼짐" if not c.get("regime_on", True) else f"급락일 아님 통과({idx})"
+        return f"하락장 {rg} · 장 초반 해당 없음(스윙)"
+    if not c.get("regime_on", True):
+        rg = "꺼짐"
+    elif ich is None:
+        rg = "지수 확인 실패 → 거르지 않음"
+    elif gate_mult < 1:
+        rg = f"적용 금액 {gate_mult * 100:.0f}%({idx})"
+    else:
+        rg = f"통과({idx})"
+    ow_min = float(c.get("open_weak_min", 30) or 0)
+    if not c.get("open_weak_skip", True):
+        ow = "꺼짐"
+    elif minutes is None or minutes < 0:
+        ow = "정규장 아님 → 해당 없음"
+    elif minutes >= ow_min:
+        ow = f"초반 {ow_min:g}분 지남({minutes}분째) → 해당 없음"
+    elif ich is None:
+        ow = f"{minutes}분째 · 지수 확인 실패 → 거르지 않음"
+    else:
+        ow = f"{minutes}분째 통과({idx} > -{float(c.get('open_weak_idx_pct', 0.5)):g}%)"
+    return f"하락장 {rg} · 장 초반 {ow}"
+
+
 def why_buy_text(feat: dict, est: dict | None, price: float, reason: str, ai_why: str = "") -> str:
     """📝 매수 근거를 수치로 (학습·복기용 · 절대 공란 아님)"""
     def _num(*ks):
@@ -1992,6 +2024,10 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                     ow_why = f"🌅 정규장 {minutes}분째(초반 {c.get('open_weak_min', 30):g}분) · 지수 {ich:+.1f}% — 초반 약세장이라 급등주 안 삼"
                     _note_skip(sym, ow_why)
                     results.append(f"{sym}: {ow_why}"); continue
+            try:   # 🧾 진입 직전 장 초반·하락장 필터가 실제로 어떻게 적용됐는지 (기록만 · 매수엔 영향 없음)
+                flt_txt = _entry_filter_text(style, minutes, market, gate_mult, c)
+            except Exception as e:
+                flt_txt = f"필터 기록 오류({type(e).__name__})"
             if style == "swing":   # 📉 지수 급락일엔 스윙도 새로 안 삼
                 crash_why = extras.crash_day(market, c)
                 if crash_why:
@@ -2174,6 +2210,8 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 feat["why_buy"] = why_buy_text(feat, est, price, reason, why)
             except Exception:
                 feat["why_buy"] = f"현재가 {price:g} | 규칙: {reason[:60]}" + (f" | 기대값 {float(est['ev']):+.2f}%" if est and isinstance(est.get("ev"), (int, float)) else "")
+            feat["entry_filters"] = flt_txt   # 🧾 필터 적용 기록 (복기용)
+            feat["why_buy"] = f"{feat.get('why_buy') or ''} | 필터: {flt_txt}"
             nnote = news.note(nw)
             if c["prob_sizing"] and est["ev"] < 0 and not (style == "surge" and not buy_live):   # 2호 가상 탐색은 1호 실전 한도를 안 깎음
                 with _lock:
