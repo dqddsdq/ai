@@ -1,4 +1,5 @@
 """🗣️ 채팅에서 AI 를 지정해 직접 묻기 — '1호 …', '2호 …', '@눌림목 …', 'AI 리그 돌파 …', '다들 …'(리그 전원이 각자)
+   · '다 같이 …' · '전체 회의 …' · '1호 2호 다들 …' → 1호·2호 + 관련 있는 리그 AI 가 한 채팅에서 각자 자기 이름으로 (AI 호출 1번)
 
 - 그 AI 의 지시문(성향·스스로 정한 규칙) + 최근 주문·일지·교훈을 근거로 그 AI 이름으로 답함
 - 읽기 전용: 주문·설정·모드는 못 바꿈 (답에서 [적용] 카드·개선 제안·도구 요청을 안 만듦)
@@ -29,6 +30,10 @@ LANE_RE = re.compile(r"^\s*(@\s*)?([12])\s*호(?:\s*(?:일반|급등주))?(?:\s*
 # '모두 팔아줘'·'전원 꺼' 같은 매매 지시와 안 헷갈리게: 모두·전원은 '리그' 를 붙였을 때만
 ALL_RE = re.compile(r"^\s*(?:🏟️\s*)?(?:(?:(?:AI\s*)?리그|생존전)\s*(?:AI\s*)?(?:다들|모두|전원|여러분|AI\s*들)|(?:다들|여러분|AI\s*들))"
                     r"\s*[,:：]?\s*(?=\S)")
+# '다 같이 …' · '모두 같이 …' · '전체 회의 …' · '1호 2호 다들 …' · '1호 2호 리그 …' → 1호·2호 + 리그 AI 함께
+TEAM_RE = re.compile(r"^\s*(?:(?:다\s*같이|모두\s*같이|전체\s*(?:회의|다)|전원\s*회의|다\s*모여)"
+                     r"|@?\s*1\s*호\s*(?:,|와|랑|하고|\s)\s*@?\s*2\s*호\s*(?:,|와|랑|하고|\s)*\s*(?:(?:AI\s*)?리그|다들|AI\s*들|생존전)?(?:\s*(?:AI\s*)?들)?)"
+                     r"\s*(?:님|에게|한테|야|아)?\s*[,:：]?\s*(?=\S)")
 OPINION_RE = re.compile(r"(?:^|\s)(?:내\s*)?(?:의견|참고)\s*[:：]\s*(.+)", re.S)
 READ_ONLY = ("[읽기 전용 대화] 너는 주문·설정·모드를 바꿀 수 없다. [[TRADE_…]]·[[IMPROVE…]]·도구 요청 같은 태그를 쓰지 마라. "
              "바꾸고 싶은 게 있으면 '사장님이 자동매매 팀 채팅이나 화면에서 바꿀 수 있다'고만 말해라. "
@@ -95,6 +100,9 @@ def match(text: str) -> dict | None:
     from . import autotrade as at
     hint = _mk_hint(text)
     mks = [m for m in at.markets() if not hint or m == hint] or ([hint] if hint else at.markets())
+    m = TEAM_RE.match(text)
+    if m:
+        return {"kind": "team", "name": "1호·2호·AI 리그 함께", "markets": mks[:1], "question": text[m.end():].strip()}
     m = LANE_RE.match(text)
     if m and (m.group(1) or m.group(3) or m.group(4)):
         style = "swing" if m.group(2) == "1" else "surge"
@@ -127,8 +135,8 @@ def everyone(market: str, question: str = "") -> dict:
     return {"kind": "all", "name": "AI 리그 전원", "markets": [market], "question": question}
 
 
-def split_answers(reply: str, market: str) -> list[tuple[str, str]]:
-    """전원 답(JSON {이름: 답})을 AI 별로 · 못 읽으면 []"""
+def split_answers(reply: str, market: str, team: bool = False) -> list[tuple[str, str]]:
+    """전원 답(JSON {이름: 답})을 AI 별로 · 못 읽으면 [] · team 이면 1호·2호 먼저"""
     from . import arena
     m = re.search(r"\{.*\}", reply or "", re.S)
     try:
@@ -136,6 +144,9 @@ def split_answers(reply: str, market: str) -> list[tuple[str, str]]:
     except json.JSONDecodeError:
         return []
     names = [a["name"] for a in arena.load(market)["alive"]]
+    if team:
+        from . import autotrade as at
+        names = list(at.LANES.values()) + names
     return [(n, str(d[n]).strip()) for n in names if isinstance(d, dict) and str(d.get(n) or "").strip()]
 
 
@@ -223,6 +234,21 @@ def _arena_block(aid: str, m: str) -> str:
 
 def system_prompt(who: dict) -> str:
     """그 AI 이름으로 답할 때 쓸 지시문 + 근거 기록"""
+    if who["kind"] == "team":
+        from . import arena
+        from . import autotrade as at
+        m = who["markets"][0]
+        lanes = list(at.LANES.items())
+        league = [a["name"] for a in arena.load(m)["alive"]]
+        head = ("너는 이 앱 자동매매의 AI 들을 한 자리에서 연기한다. 사장님이 다 같이 물었다. "
+                f"① {', '.join(n for _, n in lanes)} (실제로 매매하는 두 AI) 는 꼭 각자 답한다. "
+                "② AI 리그 참가자(가상 매매만 함)는 이 질문에 할 말이 있는 참가자만 고른다 (보통 1~3명, 없으면 0명). "
+                "각자 자기 성격·규칙·기록으로 2~4문장. 서로 의견이 다르면 다르다고 솔직하게, 앞사람 말에 덧붙이거나 반박해도 된다. "
+                "질문에 답만 하고, 묻지 않은 개선점·필요한 도구는 말하지 마라. "
+                "형식: JSON 한 덩어리 {\"이름\": \"답\", ...} 로만. 이름은 정확히: " + ", ".join([n for _, n in lanes] + league))
+        body = "\n\n".join(f"[{n}]\n" + _lane_block(st_, m)[:2500] for st_, n in lanes)
+        body += "\n\n" + "\n\n".join(_arena_block(a["id"], m)[:1200] for a in arena.load(m)["alive"])
+        return head + "\n" + READ_ONLY + "\n\n<record>\n" + body[:24000] + "\n</record>"
     if who["kind"] == "all":
         from . import arena
         m = who["markets"][0]

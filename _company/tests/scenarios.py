@@ -728,6 +728,22 @@ def 지는_구간이면_실전_대신_가상으로(at, picker, tmp):
     assert at.state()["paper"]["positions"], ("가상으로도 안 삼", r["results"][:8])
 
 
+@case
+def 다_같이_부르면_1호_2호_리그가_각자_답함(at, picker, tmp):
+    fresh(at, picker, tmp, arena_size=3)
+    from engine import ai_ask, arena
+    names = [a["name"] for a in arena.load("US", 3)["alive"]]
+    w = ai_ask.match("다 같이 요즘 왜 손실이야?")
+    assert w and w["kind"] == "team" and w["question"] == "요즘 왜 손실이야?", w
+    assert ai_ask.match("2호 예산 몫 늘려줘") is None and ai_ask.match("모두 팔아줘") is None, "설정·매매 말을 부르는 말로 착각"
+    sp = ai_ask.system_prompt(w)
+    assert "1호 일반(스윙)" in sp and "2호 급등주(단타)" in sp and names[0] in sp and "읽기 전용" in sp
+    import json as _j
+    reply = _j.dumps({"2호 급등주(단타)": "정규장 늦은 진입이 문제", "1호 일반(스윙)": "스윙은 가상만", names[1]: "눌림 기다려야", "없는이름": "x"}, ensure_ascii=False)
+    parts = ai_ask.split_answers(reply, "US", team=True)
+    assert [n for n, _ in parts] == ["1호 일반(스윙)", "2호 급등주(단타)", names[1]], parts
+
+
 def main() -> int:
     print("🧪 매매 흐름 시나리오 시험")
     at, picker, tmp, _ = setup()

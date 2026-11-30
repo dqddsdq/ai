@@ -691,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
             reply = (f"**🗣️ {who['name']}**\n\n오늘 AI 지정 질문 한도({ai_ask.ASK_PER_DAY}번)를 다 썼어요. "
                      "내일 다시 물어보시거나, AI 이름 없이 물으면 자동매매 팀이 답해요.")
         else:
-            each = who["kind"] == "all"
+            each = who["kind"] in ("all", "team")
             self._send("status", {"text": f"🗣️ {who['name']} 기록 모으는 중..." + (" (전원 답을 한 번에 받아요)" if each else "")})
             if not each:   # 전원 답은 JSON 이라 다 받은 뒤 AI 별로 나눠 보여 줌
                 self._send("delta", {"text": head})
@@ -702,7 +702,7 @@ class Handler(BaseHTTPRequestHandler):
             except BaseException:
                 ai_ask.refund()   # 실패는 한도로 안 셈
                 raise
-            parts = ai_ask.split_answers(ans, who["markets"][0]) if each else []
+            parts = ai_ask.split_answers(ans, who["markets"][0], team=who["kind"] == "team") if each else []
             try:   # 자료·도구 답을 한 AI 는 다음엔 안 물음
                 ai_ask.mark_tools(who, [n for n, a in parts if "🧰" in a] if each else ([who["name"]] if "🧰" in ans else []))
             except Exception:
@@ -713,7 +713,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send("replace", {"text": "\n\n---\n\n".join(m_["content"] for m_ in msgs)})
                 conv["messages"] += msgs
                 save_conv_merged(conv, base)
-                log(f"  ✅ 리그 AI {len(msgs)}명 답변 완료 (읽기 전용)")
+                log(f"  ✅ {'1호·2호·리그' if who['kind'] == 'team' else '리그'} AI {len(msgs)}명 답변 완료 (읽기 전용)")
                 LIVE.pop(conv["id"], None)
                 self._live = None
                 return self._send("done", {"conversation_id": conv["id"]})
