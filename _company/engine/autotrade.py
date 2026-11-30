@@ -44,7 +44,7 @@ CONFIG = SHARED_DIR / "autotrade.json"
 STATE = COMPANY_DIR / "_cache" / "autotrade_state.json"
 KST = timezone(timedelta(hours=9))
 DEFAULTS = {
-    "v": 8,                        # 설정 형식 버전 (예전 기본값 자동 갱신용)
+    "v": 9,                        # 설정 형식 버전 (예전 기본값 자동 갱신용)
     "mode": "off",
     "markets": ["US", "KR"],       # 동시에 돌릴 시장 (국장 09:00~15:30 · 미장 프리장 포함 저녁~새벽, 시장마다 기록·한도·정지 따로)
     "market": "US",                # (내부용) 지금 처리 중인 시장 — 설정 화면에서는 markets 를 씀
@@ -118,7 +118,7 @@ DEFAULTS = {
     "arena_size": 10, "arena_ai_per_day": 0, "arena_min_trades": 20,   #    참가자 수 · 하루 AI 판단 횟수 · 탈락 판정 최소 거래
     "arena_promote": True,         #    🏆 1등 전략을 2호 급등주 AI 판단에 참고로 붙임
     "arena_live": True,            #    💰 상위 arena_live_n 명(검증 통과)이 '산다'고 하면 실전 매수 (실전 모드일 때만 · 채팅으로 켜기 불가)
-    "arena_live_n": 2, "arena_live_pct": 30,   #    실전 자격 인원 · 실전 예산 중 AI 리그 몫(%)
+    "arena_live_n": 3, "arena_live_pct": 30,   #    실전 자격 인원 · 실전 예산 중 AI 리그 몫(%)
     "arena_ctrl_margin": 0.3,      #    🎲 무작위 대조군보다 최근 평균이 이만큼(%p) 이상 나아야 실전 자격
     "arena_half_life_days": 14,    #    ⏳ 성적 계산 때 이 일수가 지난 거래는 절반 무게 (최근 성적을 더 크게)
     "arena_voice": True,           #    🗣️ 리그 AI 가 의견이 생기면 바로 채팅으로 (적용은 사장님이)
@@ -347,7 +347,10 @@ def config() -> dict:
     if int(c.get("v", 1)) < 8:   # 🧪 그림자 조합 60 → 30 (비교 대상이 많으면 우연히 좋아 보이는 조합이 섞여서)
         if c.get("shadow_count") in (60, None):
             out["shadow_count"] = 30
-    out["v"] = 8
+    if int(c.get("v", 1)) < 9:   # 💰 AI 리그 실전 자격 2 → 3명 (한 달 목표 기준 · 매일 교체)
+        if c.get("arena_live_n") in (2, None):
+            out["arena_live_n"] = 3
+    out["v"] = 9
     return out
 
 

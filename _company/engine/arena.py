@@ -689,16 +689,44 @@ def _ctrl_n(d: dict) -> int:
     return len(_indep([t for t in d["ctrl"]["trades"] if not t.get("hot")])) if d.get("ctrl") else 0
 
 
+MONTH_DAYS = 30
+
+
+def _month_ts(a: dict) -> list:
+    """최근 30일 독립 거래 (30%↑ 급등 후보 가상 거래 제외)"""
+    return _indep([t for t in a["trades"] if not t.get("hot") and _age_days(t) <= MONTH_DAYS])
+
+
+def month_ret(a: dict, frac: float) -> tuple[float, int]:
+    """📅 최근 30일 누적 수익률(%) — 실전처럼 거래마다 예산의 frac(=1/동시 보유 종목 수)만 넣었다고 보고 복리로 · (수익률, 건수)"""
+    ts = _month_ts(a)
+    r = 1.0
+    for t in ts:
+        r *= 1 + frac * float(t["ret"]) / 100
+    return round((r - 1) * 100, 2), len(ts)
+
+
+def _frac(c: dict | None) -> float:
+    return 1 / max(1, int((c or {}).get("pick_count", 3) or 3))
+
+
 def _qualified(a: dict, min_n: int, ctrl_avg: float = 0.0, margin: float = CTRL_MARGIN, half_life: float = HALF_LIFE_DAYS,
-               ctrl_n: int | None = None) -> bool:
+               ctrl_n: int | None = None, target: float | None = None, frac: float = 1 / 3) -> bool:
+    """💰 실전 자격 — target(한 달 목표 %)을 주면: 최근 30일 누적 수익률 ≥ 목표 · 30일 독립 거래 min_n 건↑
+    + 운 거르기(무작위 대조군보다 나음 · 제일 크게 번 종목 하나 빼도 플러스)"""
     if ctrl_n is not None and ctrl_n < CTRL_MIN_N:   # 대조군 표본이 적으면 비교 기준이 불안정 → 여유 폭을 더 요구
         margin += CTRL_SHORT_EXTRA
-    ts = _indep([t for t in a["trades"] if not t.get("hot")])[-max(min_n, 30):]   # 🚀 30%↑ 급등 후보 가상 거래는 실전 자격에서 뺌 (실전은 그 구간을 안 삼)
-    if len(ts) < min_n:
-        return False
-    h = len(ts) // 2
-    if not (_avg(ts) > 0 and _avg(ts[:h]) > 0 and _avg(ts[h:]) > 0 and _wavg(ts, half_life) > max(0.0, ctrl_avg) + margin):
-        return False
+    if target is not None:
+        ts = _month_ts(a)
+        if len(ts) < min_n or month_ret(a, frac)[0] < target or _wavg(ts, half_life) <= max(0.0, ctrl_avg) + margin:
+            return False
+    else:
+        ts = _indep([t for t in a["trades"] if not t.get("hot")])[-max(min_n, 30):]   # 🚀 30%↑ 급등 후보 가상 거래는 실전 자격에서 뺌 (실전은 그 구간을 안 삼)
+        if len(ts) < min_n:
+            return False
+        h = len(ts) // 2
+        if not (_avg(ts) > 0 and _avg(ts[:h]) > 0 and _avg(ts[h:]) > 0 and _wavg(ts, half_life) > max(0.0, ctrl_avg) + margin):
+            return False
     by: dict = {}
     for t in ts:
         by[t.get("sym")] = by.get(t.get("sym"), 0) + t["ret"]
@@ -718,22 +746,36 @@ def _weights(alive_live: list[dict], ctrl_avg: float, half_life: float) -> dict:
     return {k: round(v / tot, 3) for k, v in ed.items()} if tot else {}
 
 
-def recheck(c: dict, market: str) -> str:
-    """매일 복기: 실전 자격 AI 중 성적이 떨어진 AI 는 바로 자격 내림 · 비중 다시 계산"""
+def select(c: dict, market: str) -> tuple[list[dict], list[str], list[str]]:
+    """💰 실전 자격 다시 정하기 (매일 복기 · 토요일): 한 달 목표를 채운 AI 중 30일 누적 수익률 상위 arena_live_n 명.
+    더 잘하는 AI 가 통과하면 바로 교체 · 조건에서 떨어지면 바로 가상으로. (뽑힌 AI, 새로 들어온 이름, 빠진 이름)"""
     min_n = int(c.get("arena_min_trades", 20))
+    n_live = int(c.get("arena_live_n", 3))
     margin, hl = float(c.get("arena_ctrl_margin", CTRL_MARGIN)), _hl(c)
+    target, frac = float(c.get("monthly_target_pct", 10)), _frac(c)
     with _lock:
         d = load(market)
-        by = {a["id"]: a for a in d["alive"]}
-        ca = _ctrl_avg(d, c)
-        cn = _ctrl_n(d)
-        drop = [i for i in d.get("live") or [] if i not in by or not _qualified(by[i], min_n, ca, margin, hl, cn)]
-        d["live"] = [i for i in d.get("live") or [] if i not in drop]
-        d["weights"] = _weights([by[i] for i in d["live"]], ca, hl)
+        ca, cn = _ctrl_avg(d, c), _ctrl_n(d)
+        alive = sorted(d["alive"], key=lambda a: -month_ret(a, frac)[0])
+        q = [a for a in alive if _qualified(a, min_n, ca, margin, hl, cn, target, frac)][:n_live]
+        old = set(d.get("live") or [])
+        d["live"] = [a["id"] for a in q]
+        d["weights"] = _weights(q, ca, hl)
         _save(market, d)
-    if not drop:
+    new = [a["name"] for a in q if a["id"] not in old]
+    gone = [a["name"] for a in d["alive"] if a["id"] in old and a["id"] not in d["live"]]
+    return q, new, gone
+
+
+def recheck(c: dict, market: str) -> str:
+    """매일 복기: 실전 자격 다시 정하기 (통과한 AI 가 더 잘하면 바로 교체 · 떨어지면 가상으로) · 바뀐 것만 문구로"""
+    q, new, gone = select(c, market)
+    if not new and not gone:
         return ""
-    return "🏟️ 실전 자격 내림: " + ", ".join(by[i]["name"] if i in by else i for i in drop) + " (성적이 떨어지거나 무작위 대조군보다 못해서 가상으로 다시 공부)"
+    frac = _frac(c)
+    return ("🏟️ 실전 자격 교체: " + ", ".join(f"{i + 1}등 {a['name']}(30일 {month_ret(a, frac)[0]:+.1f}%)" for i, a in enumerate(q))
+            + (f" · 새로: {', '.join(new)}" if new else "") + (f" · ⬇️ 가상으로: {', '.join(gone)}" if gone else "")
+            + f" (한 달 목표 {float(c.get('monthly_target_pct', 10)):g}% 기준)")
 
 
 # ── 성적 ──
@@ -764,8 +806,9 @@ def board(market: str, c: dict | None = None) -> list[dict]:
                 "persona": a["persona"], "tp": a["tp"], "sl": a["sl"], "hold": a["hold"], "held": len(a["pos"]),
                 "edge": None if is_ctrl or sc["n"] < 5 else round(sc["wavg"] - ca, 2),
                 "sits": sit_stats(a, hl), **sc,
+                "m30": month_ret(a, _frac(c))[0], "m30_n": month_ret(a, _frac(c))[1],   # 📅 최근 30일 누적 (실전 자격 기준)
                 "ss": sw.view(a["trades"], ret=lambda t: float(t.get("ret") or 0))}   # 📏 표시용 기준 이후 (실전 자격은 그대로)
-    rows = sorted((row(a) for a in d["alive"]), key=lambda r: (-(r["n"] >= 5), -r["wavg"]))
+    rows = sorted((row(a) for a in d["alive"]), key=lambda r: (-(r["n"] >= 5), -r["m30"], -r["wavg"]))
     return rows + [row(d["ctrl"], True)]
 
 
@@ -794,18 +837,17 @@ def evolve(c: dict, market: str, ai_fn=None, add_lesson=None, lessons: str = "")
     if not c.get("arena_on"):
         return ""
     min_n = int(c.get("arena_min_trades", 20))
-    n_live = int(c.get("arena_live_n", 2))
     margin, hl = float(c.get("arena_ctrl_margin", CTRL_MARGIN)), _hl(c)
     msg = []
     with _lock:
         d = load(market, int(c.get("arena_size", 10)))
+        _save(market, d)
+    q, new, gone = select(c, market)
+    target, frac = float(c.get("monthly_target_pct", 10)), _frac(c)
+    with _lock:
+        d = load(market)
         ca = _ctrl_avg(d, c)
-        alive = sorted(d["alive"], key=lambda a: -_edge(a, ca, hl))
         cn = _ctrl_n(d)
-        q = [a for a in alive if _qualified(a, min_n, ca, margin, hl, cn)][:n_live]
-        old = set(d.get("live") or [])
-        d["live"] = [a["id"] for a in q]
-        d["weights"] = _weights(q, ca, hl)
         best = q[0] if q else None
         if best:
             sb = score(best, half_life=hl)
@@ -815,13 +857,11 @@ def evolve(c: dict, market: str, ai_fn=None, add_lesson=None, lessons: str = "")
             d["champion"] = None
         ctrl_sc = score(d["ctrl"], half_life=hl)
         _save(market, d)
-    new = [a["name"] for a in q if a["id"] not in old]
-    gone = [a["name"] for a in alive if a["id"] in old and a["id"] not in d["live"]]
     if q:
-        msg.append("💰 실전 자격: " + ", ".join(f"{i + 1}등 {a['name']} (비중 {d['weights'].get(a['id'], 0) * 100:.0f}%)" for i, a in enumerate(q))
+        msg.append("💰 실전 자격: " + ", ".join(f"{i + 1}등 {a['name']} (30일 {month_ret(a, frac)[0]:+.1f}% · 비중 {d['weights'].get(a['id'], 0) * 100:.0f}%)" for i, a in enumerate(q))
                    + (f" (새로: {', '.join(new)})" if new else ""))
     else:
-        msg.append(f"💰 실전 자격 아직 없음 (거래 {min_n}건↑ · 평균 플러스 · 앞뒤 절반 모두 플러스 · 🎲 대조군보다 +{margin:g}%p↑ 인 AI 가 나오면)"
+        msg.append(f"💰 실전 자격 아직 없음 (최근 30일 누적 {target:g}%↑ · 30일 거래 {min_n}건↑ · 🎲 대조군보다 +{margin:g}%p↑ · 대박 한 종목 빼도 플러스인 AI 가 나오면)"
                    + (f" · 🎲 대조군 표본 {cn}/{CTRL_MIN_N}건이라 +{margin + CTRL_SHORT_EXTRA:g}%p↑ 요구" if cn < CTRL_MIN_N else ""))
     if gone:
         msg.append("⬇️ 가상으로: " + ", ".join(gone))
@@ -1028,6 +1068,7 @@ def overview(market: str, c: dict | None = None) -> dict:
     return {"board": board(market, c), "champion": d.get("champion"), "text": text(market),
             "situation": _situation_now(c, market), "ctrl_p": round(_ctrl_p(d) * 100),
             "graded": len(d.get("graded") or []), "probes": len(d.get("probes") or []),
+            "target": float((c or {}).get("monthly_target_pct", 10)),
             "saved": {"day": sv.get("day", ""), "asks": int(sv.get("asks", 0)), "calls": int(sv.get("calls", 0))} if sv else {}}
 
 

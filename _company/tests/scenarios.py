@@ -320,7 +320,7 @@ def 무작위_대조군보다_못하면_실전_자격_없음(at, picker, tmp):
     fresh(at, picker, tmp, arena_size=2)
     from engine import arena
     _arena_fill([0.5, 0.6], ctrl_ret=0.8)   # 둘 다 플러스지만 동전 던지기보다 못함
-    arena.evolve({**at.config(), "arena_on": True}, "US")
+    arena.evolve({**at.config(), "arena_on": True, "monthly_target_pct": 5}, "US")
     assert arena.load("US").get("live") == [], ("대조군보다 못한 AI 가 실전 자격을 받음", arena.load("US").get("live"))
 
 
@@ -330,7 +330,7 @@ def 대조군을_넘은_만큼_비중을_나누고_약한_AI_만_찬성하면_�
     from engine import arena
     d = _arena_fill([2.0, 0.6], ctrl_ret=0.2)
     strong, weak = d["alive"][0]["id"], d["alive"][1]["id"]
-    arena.evolve({**at.config(), "arena_on": True}, "US")
+    arena.evolve({**at.config(), "arena_on": True, "monthly_target_pct": 5}, "US")
     d = arena.load("US")
     assert d["live"] == [strong, weak], d["live"]
     assert d["weights"][strong] > d["weights"][weak], d["weights"]
@@ -742,6 +742,31 @@ def 다_같이_부르면_1호_2호_리그가_각자_답함(at, picker, tmp):
     reply = _j.dumps({"2호 급등주(단타)": "정규장 늦은 진입이 문제", "1호 일반(스윙)": "스윙은 가상만", names[1]: "눌림 기다려야", "없는이름": "x"}, ensure_ascii=False)
     parts = ai_ask.split_answers(reply, "US", team=True)
     assert [n for n, _ in parts] == ["1호 일반(스윙)", "2호 급등주(단타)", names[1]], parts
+
+
+@case
+def 실전_자격은_한달_목표_달성_상위_3명_매일_교체(at, picker, tmp):
+    fresh(at, picker, tmp, arena_size=5)
+    from engine import arena
+    c = {**at.config(), "arena_on": True, "monthly_target_pct": 10, "pick_count": 3, "arena_live_n": 3, "arena_min_trades": 20}
+    d = _arena_fill([3.0, 2.5, 2.0, 0.5, 1.5], ctrl_ret=0.2)   # 30일 누적: 약 35% · 28% · 22% · 5%(목표 미달) · 16%
+    ids = [a["id"] for a in d["alive"]]
+    arena.evolve(c, "US")
+    assert arena.load("US")["live"] == ids[:3], ("한 달 목표 달성 상위 3명", arena.load("US")["live"])
+    # 4번이 더 잘하게 되면 매일 복기에서 바로 교체 (3등이 빠짐)
+    d = arena.load("US")
+    for t in d["alive"][4]["trades"]:
+        t["ret"] = 4.0
+    from engine import store as st_
+    st_.save(arena._file("US"), d)
+    msg = arena.recheck(c, "US")
+    live = arena.load("US")["live"]
+    assert live[0] == ids[4] and ids[2] not in live and len(live) == 3, (live, msg)
+    assert "교체" in msg
+    # 오래된 거래(30일 넘음)는 한 달 성적에 안 들어감
+    _arena_fill([3.0, 2.5, 2.0, 2.0, 2.0], ctrl_ret=0.2, age_days=40)
+    arena.recheck(c, "US")
+    assert arena.load("US")["live"] == [], "30일 지난 거래로 실전 자격"
 
 
 def main() -> int:

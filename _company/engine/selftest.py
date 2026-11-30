@@ -448,7 +448,7 @@ def AI_생존전_가상_공부와_상위_실전_자격():
         orig = arena._file
         arena._file = lambda m: Path(d) / f"arena_{m}.json"
         try:
-            c = {"arena_on": True, "arena_size": 3, "arena_ai_per_day": 10, "arena_min_trades": 4}
+            c = {"arena_on": True, "arena_size": 3, "arena_ai_per_day": 10, "arena_min_trades": 4, "monthly_target_pct": 5, "pick_count": 3}
             dd = arena.load("US", 3); ids = [a["id"] for a in dd["alive"]]; arena._save("US", dd)
             assert len(ids) == 3
             cd = {"style": "surge", "reason": "t", "est": {"p": 0.5, "ev": 0.1}}

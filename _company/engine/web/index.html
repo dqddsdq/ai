@@ -682,7 +682,7 @@ pre.result { background: var(--code-bg); border-radius: 10px; padding: 12px 14px
         <div class="trade-grid"><label>그림자 조합 수 (2~1000 · 많을수록 교체 문턱이 높아져요, 권장 60)<input id="t-shadow_count" type="number"></label></div>
         <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="t-arena_on"> 🏟️ AI 리그 (성격 다른 AI 들이 같은 후보를 각자 판단 · 토요일 아침 성적 발표)</label>
         <div class="trade-grid"><label>참가자 수 (2~12)<input id="t-arena_size" type="number"></label><label>하루 AI 판단 횟수 (0=제한 없음)<input id="t-arena_ai_per_day" type="number"></label><label>실전 자격 최소 거래<input id="t-arena_min_trades" type="number"></label><label>실전 자격 인원 (0~5)<input id="t-arena_live_n" type="number"></label><label>실전 예산 중 AI 리그 몫(%)<input id="t-arena_live_pct" type="number"></label><label>🎲 대조군보다 나아야 할 폭 (%p)<input id="t-arena_ctrl_margin" type="number" step="0.1"></label><label>⏳ 성적 반감 일수 (이만큼 지나면 절반 무게)<input id="t-arena_half_life_days" type="number"></label></div>
-        <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="t-arena_live"> 💰 상위 AI(거래 충분·평균 플러스·앞뒤 절반 모두 플러스)가 '산다'고 하면 실전 매수 — 나머지는 가상으로 공부 (실전 모드일 때만 · 현금만·봇 장부·손실 한도 그대로)</label>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="t-arena_live"> 💰 상위 AI(최근 30일 누적이 '한 달 목표' 이상 · 대조군보다 나음 · 매일 교체)가 '산다'고 하면 실전 매수 — 나머지는 가상으로 공부 (실전 모드일 때만 · 현금만·봇 장부·손실 한도 그대로)</label>
         <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="t-daily_digest"> 📋 장 마감 뒤 제안 현황(대기 중인 제안·최근 적용·바꾼 뒤 성적)을 텔레그램으로 하루 한 번</label>
         <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="t-notes_council"> 📒 주말 공부 끝에 AI 셋이 회의해서 공유 노트 정리 (다수 동의한 것만 핵심 노트 · 원본 보관 · 채팅에서 되돌리기)</label>
         <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="t-arena_voice"> 🗣️ 리그 AI 가 의견이 생기면 바로 채팅으로 (거래가 쌓이거나 연속 손실일 때 물어봄 · 할 말 없으면 안 옴 · 적용은 직접)</label>
@@ -1517,6 +1517,7 @@ function arenaHtml(ar, mt = 20) {
       <span class="ar-c" title="산 것 평균 − 안 산 것 평균 (판단을 잘하는지)">${sg(sk, "%p")}</span>
       <span class="ar-c" title="무작위 대조군보다 얼마나 나은지">${r.ctrl ? "기준" : sg(has ? r.edge : null, "%p")}</span>
     </summary><div class="ar-main">
+        ${r.ctrl ? "" : `<div class="ar-sub" title="실전 자격 기준: 최근 30일 누적(동시 보유 종목 수로 나눠 넣었다고 보고 복리)이 '한 달 목표' 이상 · 상위 3명 · 매일 교체">📅 최근 30일 누적 ${sg(r.m30)} (${r.m30_n}건) · 한 달 목표 ${ar.target ?? "?"}%</div>`}
         <div class="ar-sub">익절 ${r.tp}% · 손절 ${r.sl}% · 최대 ${r.hold}분 · 보유 ${r.held} — ${esc(r.persona)}</div>
         ${cardHtml(r.card)}
         ${Object.keys(r.sits || {}).length ? `<div class="ar-sits">${sits(r)}</div>` : ""}
