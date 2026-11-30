@@ -183,6 +183,8 @@ def _lane_block(style: str, m: str) -> str:
             ex = (t.get("exits") or [{}])[-1]
             lines.append(f"- {t['entry_time'][5:16]} {t['sym']} {'실전' if t['mode'] == 'live' else '가상'} "
                          + (f"{t.get('pnl_pct', 0):+.2f}% ({t.get('exit_kind', '')}: {str(ex.get('reason', ''))[:80]})" if t["closed"] else "보유 중")
+                         + (f" · 🔻 손절가 {t['stop_target_px']:g}→체결 {t['stop_fill_px']:g}({t['stop_slip_pct']:+.2f}%)"
+                            if t.get("stop_target_px") and t.get("stop_fill_px") is not None and t.get("stop_slip_pct") is not None else "")
                          + f" · 최대 {t['mfe']:+.1f}% 최저 {t['mae']:+.1f}% · " + at._entry_text(t.get("features") or {}))
         if c.get("mode") == "off":
             lines.append("(지금 자동매매 전체 모드: 꺼짐)")

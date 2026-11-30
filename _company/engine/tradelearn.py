@@ -227,6 +227,15 @@ def note_stop(sym: str, mode: str, info: dict) -> None:
         if not t:
             return
         t["stop_info"] = dict(info)
+        try:   # 🔻 목표 손절가 vs 실제 체결가 차이 (슬리피지) — 거래·마지막 청산에 바로 남김
+            line, fpx = float(info.get("line") or 0), float(info.get("fill_px") or 0)
+            if line > 0 and fpx > 0:
+                sl = {"stop_target_px": round(line, 4), "stop_fill_px": round(fpx, 4),
+                      "stop_slip_px": round(fpx - line, 4), "stop_slip_pct": round((fpx / line - 1) * 100, 2)}
+                t.update(sl)
+                t["exits"][-1].update(sl)
+        except (TypeError, ValueError):
+            pass
         _save(d)
 
 
