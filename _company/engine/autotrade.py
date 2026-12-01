@@ -1290,6 +1290,7 @@ def _prep_cfg(c: dict) -> dict:
             fx = 1.0 if c["market"] == "KR" else usd_krw(c)
             cur = "KRW" if c["market"] == "KR" else "USD"
             cash = float((toss.buying_power(cur) or {}).get("cashBuyingPower") or 0)
+            _note_cash(cur, cash)
             with _lock:
                 held = sum(v["qty"] * v["avg"] for k, v in state()["bot_pos"].items() if _mkt(k) == c["market"])
             c["max_order_krw"] = _cap((cash + held) * fx / c["pick_count"], c["max_order_krw"], c["max_position_krw"])
@@ -1745,6 +1746,8 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
             except Exception as e:
                 results.append(f"🧹 직접 판 종목 정리 오류: {type(e).__name__}: {e}")
             cash_local = 0.0 if exits_only else float((toss.buying_power(cur) or {}).get("cashBuyingPower") or 0)   # 매도만 볼 땐 현금 조회 생략
+            if not exits_only:
+                _note_cash(cur, cash_local)
             # 🤝 가상으로 돌리는 AI 가 있으면 그 종목은 가상 장부에서 (같은 바퀴에 실전·가상이 섞여 돌아감)
             pos_paper = {k: {"qty": v["qty"], "avg": v["avg"]} for k, v in s["paper"]["positions"].items()}   # 가상 AI·검증 전 매수
             paper_cash = s["paper"]["cash"] / fx
@@ -3236,9 +3239,33 @@ TRADE_GUIDE = """[자동매매 행동 태그 — 사장님이 원할 때만, 답
 태그는 바로 실행되지 않고 채팅에 [적용] 카드로 떠요. 사장님이 원하지 않았는데 태그를 쓰지 마세요."""
 
 
+_LAST_CASH: dict = {}   # 💵 엔진이 바퀴마다 조회한 실전 주문 가능 현금 {통화: (금액, 조회 시각)} — 메모리에만
+
+
+def _note_cash(cur: str, amt: float) -> None:
+    """실전 주문 가능 현금 조회값 기록 (새 조회 없음, 이미 받은 값만)"""
+    try:
+        _LAST_CASH[cur] = (float(amt), datetime.now(KST).strftime("%m-%d %H:%M"))
+    except Exception:
+        pass
+
+
+def _cash_line() -> str:
+    """채팅용 한 줄: 실전 계좌 주문 가능 현금(달러·원) + 조회 시각"""
+    seg = []
+    for cur, unit in (("USD", "달러"), ("KRW", "원")):
+        v = _LAST_CASH.get(cur)
+        if v:
+            amt = f"${v[0]:,.2f}" if cur == "USD" else f"{v[0]:,.0f}원"
+            seg.append(f"{unit} {amt} ({v[1]} 조회)")
+        else:
+            seg.append(f"{unit} 아직 조회 안 함")
+    return "💵 실전 계좌 주문 가능 현금(한국 시간): " + " · ".join(seg)
+
+
 def engine_context() -> str:
     """🤖 자동매매 팀이 볼 엔진 전체 상태 — 돌리는 시장 전부"""
-    parts = []
+    parts = [_cash_line()]
     for m in markets():
         with in_market(m):
             parts.append(f"[{'🇺🇸 미장' if m == 'US' else '🇰🇷 국장'}]\n" + _engine_one().replace("<engine>", "").replace("</engine>", "").strip())
