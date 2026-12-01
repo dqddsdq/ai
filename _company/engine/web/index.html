@@ -1820,6 +1820,7 @@ function renderLearn(L) {
       `<div><b>그날</b> ${statLine(rv.today)}</div><div><b>최근 30건${rv.recent_since ? " (기준 이후)" : ""}</b> ${statLine(rv.recent_since || rv.recent)}</div>` +
       (rv.learn && rv.learn.n ? `<div class="muted">📚 학습용 표본(기준 전) ${rv.learn.n}건 · 승률 ${rv.learn.win_rate}% · 평균 ${pctS(rv.learn.avg)} — 승률엔 안 섞음</div>` : "") +
       tbl("매도 이유별 (그날)", rv.by_exit) + tbl("살 때 상승률별 (최근)", rv.by_change) + tbl("살 때 거래량 배수별 (최근)", rv.by_ratio) + tbl("프리장/정규장 (최근)", rv.by_session) + tbl("추정 승률 구간별 실제 성적 (추정이 맞는지)", rv.by_prob) +
+      (rv.eod_mfe && rv.eod_mfe.n ? `<div><b>마감 정리 (최근)</b> ${rv.eod_mfe.n}건 · 평균 ${pctS(rv.eod_mfe.pnl_avg)} · 보유 중 최고 중간값 ${pctS(rv.eod_mfe.mfe_med)} / 평균 ${pctS(rv.eod_mfe.mfe_avg)} · 익절 +${rv.eod_mfe.tp}% 도달 ${rv.eod_mfe.reach_tp}건 · 절반(+${rv.eod_mfe.tp / 2}%) 도달 ${rv.eod_mfe.reach_half}건<br><span class="muted">${(rv.eod_mfe.items || []).map(x => `${esc(x.sym)} ${pctS(x.pnl)}(최고 ${pctS(x.mfe)})`).join(" · ")}</span></div>` : "") +
       (rv.missed && rv.missed.n ? `<div><b>골랐지만 못 산 종목</b> ${rv.missed.n}개 · 그 뒤 최대 상승 평균 ${pctS(rv.missed.avg_max_up)}</div>` : "");
   } else $("#learn-review").innerHTML = "<span class='muted'>아직 복기가 없어요 — 장이 끝나면 자동으로 해요</span>";
   const tr = L.trades || [];

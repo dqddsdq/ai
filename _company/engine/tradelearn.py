@@ -197,6 +197,7 @@ def on_sell(sym: str, qty: float, px: float, reason: str, mode: str, closed_all:
         t["exits"].append({"t": _now(), "qty": qty, "px": px, "reason": reason})
         r = (px / t["entry_px"] - 1) * 100 if t["entry_px"] else 0
         t["mfe"], t["mae"] = max(t["mfe"], round(r, 2)), min(t["mae"], round(r, 2))
+        t["exits"][-1]["mfe"] = t["mfe"]   # 청산 시점까지 보유 중 최고 수익률 (익절 기준 점검용)
         if closed_all:
             t["closed"] = True
             t["gross_pct"] = round(_pnl(t), 2)
@@ -498,6 +499,19 @@ def _r(x: float, step: float = 0.5) -> float:
     return round(round(x / step) * step, 2)
 
 
+def _eod_mfe(ts: list[dict], cfg: dict) -> dict:
+    """마감 정리 거래의 보유 중 최고 수익률(mfe) — 익절 기준이 너무 높은지 보는 용도 (기록만)"""
+    eod = [t for t in ts if t.get("exit_kind") == "마감 정리"]
+    if not eod:
+        return {"n": 0}
+    tp = float(cfg.get("take_profit_pct") or 0)
+    mf = [float(t.get("mfe") or 0) for t in eod]
+    return {"n": len(eod), "tp": tp, "mfe_med": round(st.median(mf), 2), "mfe_avg": round(st.fmean(mf), 2),
+            "pnl_avg": round(st.fmean(t["pnl_pct"] for t in eod), 2),
+            "reach_tp": sum(1 for m in mf if tp and m >= tp), "reach_half": sum(1 for m in mf if tp and m >= tp / 2),
+            "items": [{"sym": t["sym"], "day": t["day"], "pnl": t["pnl_pct"], "mfe": t["mfe"]} for t in eod[-10:]]}
+
+
 def daily_review(day: str, cfg: dict, mode: str, use_ai: bool = True) -> dict:
     """장 마감 후 복기 + 규칙 조정 제안. 같은 날 다시 부르면 덮어씀."""
     with _lock:
@@ -531,6 +545,7 @@ def daily_review(day: str, cfg: dict, mode: str, use_ai: bool = True) -> dict:
     for k in ("best", "worst"):
         if rep[k]:
             t = rep[k]; rep[k] = {"sym": t["sym"], "pnl": t["pnl_pct"], "mfe": t["mfe"], "mae": t["mae"], "exit": t.get("exit_kind")}
+    rep["eod_mfe"] = _eod_mfe(rv, cfg)
 
     proposals = []
     with _lock:
@@ -620,6 +635,9 @@ def _plain_text(rep: dict, proposals: list[dict]) -> str:
         if g:
             best = max(g.items(), key=lambda kv: kv[1].get("avg", 0)); worst = min(g.items(), key=lambda kv: kv[1].get("avg", 0))
             out.append(f"{name}: 좋음 {best[0]}({best[1]['n']}건 {best[1]['avg']:+.2f}%) · 나쁨 {worst[0]}({worst[1]['n']}건 {worst[1]['avg']:+.2f}%)")
+    e = rep.get("eod_mfe") or {}
+    if e.get("n"):   # 마감 정리 건의 보유 중 최고 수익률
+        out.append(f"마감 정리 {e['n']}건: 보유 중 최고 중간값 {e['mfe_med']:+.2f}% · 익절 +{e['tp']:g}% 도달 {e['reach_tp']}건")
     if proposals:
         out.append("규칙 조정 제안: " + ", ".join(f"{p.get('label', '')} {p.get('from')}→{p.get('to')}" for p in proposals[:3]))
     return "\n".join(out)
@@ -628,7 +646,7 @@ def _plain_text(rep: dict, proposals: list[dict]) -> str:
 def _ai_text(rep: dict, proposals: list[dict]) -> str:
     from . import providers as pv
     from . import team as tm
-    data = {k: rep.get(k) for k in ("today", "recent_since", "since", "by_exit", "by_change", "by_ratio", "by_session", "missed", "best", "worst")}
+    data = {k: rep.get(k) for k in ("today", "recent_since", "since", "by_exit", "by_change", "by_ratio", "by_session", "missed", "best", "worst", "eod_mfe")}
     from . import statwin as sw
     prompt = ("자동매매 하루 기록이에요. 사장님께 5~7줄로 쉬운 말 복기를 써 주세요: 오늘 결과, 잘된 점, 아쉬운 점, 내일 주의할 점. "
               "숫자는 아래 값만 쓰고 지어내지 마세요. 투자 권유 문구는 빼고요.\n"
