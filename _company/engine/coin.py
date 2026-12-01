@@ -7,7 +7,7 @@
   (코인원은 거래가 얇은 코인이 많아서 '현재가'로 계산하면 실제보다 좋게 나옴)
 - 거르기: 하루 거래대금 coin_min_value 원↑ · 스테이블코인 제외 · 호가 차이 0.5%↑ 제외 · 손해 본 코인은 30분 재진입 금지
 - 기록: _cache/coin_state.json · 성적은 % 로만 (perfreport 가 GitHub 요약에 넣음)
-- 나중에 실전: 사장님이 코인원에서 '출금 권한 없는' 키를 만들어 .env 에 넣고, 화면에서 직접 켜야 함 (지금은 그 기능 자체가 없음)
+- 실전: coinlive.py (🪙 화면에서 사장님이 직접 켤 때만 · 이 파일엔 주문 코드 없음)
 """
 
 from __future__ import annotations
@@ -241,6 +241,11 @@ def exits(c: dict) -> list[str]:
             d["t"] = _now()
             store.save(_file(), d)
             _cache.update(hi_dirty=False, save_t=now)
+    try:   # 💰 실전 보유 (있을 때만 · 봇이 산 수량만)
+        from . import coinlive
+        out += coinlive.tick(c, tk)
+    except Exception as e:
+        out.append(f"💰🪙 실전 확인 오류: {type(e).__name__}")
     return out
 
 
@@ -272,6 +277,7 @@ def scan(c: dict, rnd: random.Random | None = None) -> list[str]:
     _cache["feats"] = feats
     tk = tickers()   # 후보 보는 사이 값이 바뀌었을 수 있음 → 산 값은 지금 호가로
     now = time.time()
+    signals: list = []
     with _lock:
         d = load()
         for s in STRATS:
@@ -297,11 +303,22 @@ def scan(c: dict, rnd: random.Random | None = None) -> list[str]:
                 if s.get("tp_wall") and isinstance(f.get("wall_up"), (int, float)) and f["wall_up"] > 0.3:   # 매도벽 바로 앞에서 익절
                     pos_["tp"] = round(min(s["tp_wall"], f["wall_up"] - 0.05), 3)
                 v["pos"][coin] = pos_
+                signals.append((s, coin, pos_))
                 out.append(f"🪙 {s['name']} {coin.upper()} 가상 매수 (5분 {f['ret5']:+.1f}% · 거래량 {f['vol']:.1f}배)")
         for v in d["strats"].values():   # 끝난 재진입 금지는 지움
             v["cool"] = {k: t for k, t in v["cool"].items() if t > now}
         d["t"] = _now()
         store.save(_file(), d)
+    if signals and c.get("coin_live"):   # 💰 실전: 증명된 전략이 가상으로 샀을 때만 따라 삼 (🪙 화면에서 켰을 때만)
+        try:
+            from . import coinlive
+            rows = overview()["rows"]
+            for s, coin, pos_ in signals:
+                m = coinlive.on_signal(c, s["id"], coin, pos_, s, tk, rows)
+                if m:
+                    out.append(m)
+        except Exception as e:
+            out.append(f"💰🪙 실전 매수 확인 오류: {type(e).__name__}")
     return out
 
 

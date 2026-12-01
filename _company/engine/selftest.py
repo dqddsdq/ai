@@ -862,6 +862,74 @@ def 코인원_계좌는_보기만():
 
 
 @case
+def 코인_실전은_출금없고_봇수량만():
+    import re as _re
+    import time
+    from . import coinlive
+    src = Path(coinlive.__file__).read_text(encoding="utf-8")
+    code = "\n".join(x for x in src.splitlines() if not x.strip().startswith("#") and '"""' not in x)
+    assert set(coinlive.ALLOWED) == {"/v2.1/order", "/v2.1/order/detail", "/v2.1/account/balance/all"}, coinlive.ALLOWED
+    assert not _re.search(r"withdraw|transaction|address|/coin/|deposit|출금\(", code), "실전 모듈에 출금·입출금 코드가 있음"
+    assert len(_re.findall(r"urlopen\(", code)) == 2 and code.count("data=") == 1, "개인 요청은 _post 한 곳에서만 (나머지 하나는 공개 시장 정보 GET)"
+    try:
+        coinlive._post("/v2.1/transaction/coin/withdrawal")
+        raise AssertionError("허용 안 된 주소를 막지 않음")
+    except PermissionError:
+        pass
+    # 가짜 거래소: 사장님 원래 XRP 100개 + 원화 10,000 → 봇은 예산 안에서 사고, 판 때는 봇이 산 만큼만
+    bal = {"KRW": 10000.0, "XRP": 100.0}
+    sent = []
+    def fake(path, body=None, timeout=10):
+        if path == "/v2.1/account/balance/all":
+            return {"balances": [{"currency": k, "available": str(v)} for k, v in bal.items()]}
+        if path == "/v2.1/order":
+            sent.append(dict(body))
+            if body["side"] == "BUY":
+                amt = float(body["amount"]); bal["KRW"] -= amt; bal["XRP"] += amt / 1000.0
+            else:
+                q = float(body["qty"]); bal["XRP"] -= q; bal["KRW"] += q * 1010.0
+            return {"order_id": "x"}
+        return {"order": {}}
+    import os
+    o = (coinlive._post, coinlive._file, coinlive.time.sleep, os.environ.get("COINONE_ACCESS_TOKEN"), os.environ.get("COINONE_SECRET_KEY"))
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            coinlive._post = fake
+            coinlive._file = lambda: Path(d) / "live.json"
+            coinlive.time.sleep = lambda s: None
+            coinlive._units["xrp"] = {"unit": 1.0, "min": 5000.0, "ok": True, "t": time.time() + 1e6}
+            os.environ["COINONE_ACCESS_TOKEN"] = "t"; os.environ["COINONE_SECRET_KEY"] = "s"
+            c = {"coin_live": True, "coin_live_budget_krw": 10000, "coin_live_strat": "auto", "coin_live_max_loss_pct": 5}
+            st_ = {"id": "S2", "name": "t", "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8}
+            rows = [{"id": "S2", "name": "t", "n": 3, "avg": 0.5, "edge": 0.2}]
+            tk = {"xrp": {"ask": 1000.0, "bid": 999.0, "last": 1000.0}}
+            assert not coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "증명 안 된 전략(3건)인데 실전 매수"
+            rows[0]["n"] = 20
+            assert coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "증명된 전략인데 안 삼"
+            assert coinlive._fmt(9950, 0) == "9950" and coinlive._fmt(0.5000, 8) == "0.5", "숫자 글자 변환"
+            assert 5000 <= float(sent[-1]["amount"]) <= 10000 and sent[-1]["type"] == "MARKET" and float(sent[-1]["limit_price"]) <= 1003.01, sent[-1]
+            p = coinlive.load()["pos"]["xrp"]
+            assert abs(p["qty"] - float(sent[-1]["amount"]) / 1000) < 1e-9, "봇 수량은 잔고 차이로 (사장님 100개 빼고)"
+            assert not coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "같은 코인 또 삼"
+            tk["xrp"].update(bid=1010.0)   # +1.1% → 익절
+            out = coinlive.tick(c, tk)
+            assert out and sent[-1]["side"] == "SELL" and abs(float(sent[-1]["qty"]) - p["qty"]) < 1e-6, (out, sent[-1])
+            assert abs(bal["XRP"] - 100.0) < 1e-6, "사장님 원래 코인 100개는 그대로여야 함"
+            assert not coinlive.load()["pos"]
+            c2 = dict(c, coin_live=False)
+            assert not coinlive.on_signal(c2, "S2", "xrp", {}, st_, tk, rows), "꺼져 있는데 삼"
+            dd = coinlive.load(); dd["day"] = coinlive._today(); dd["day_pnl"] = -600.0; coinlive.store.save(coinlive._file(), dd)
+            assert not coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "하루 손해 한도 넘었는데 삼"
+        finally:
+            coinlive._post, coinlive._file, coinlive.time.sleep = o[0], o[1], o[2]
+            for k, v in (("COINONE_ACCESS_TOKEN", o[3]), ("COINONE_SECRET_KEY", o[4])):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

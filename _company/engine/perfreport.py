@@ -153,6 +153,11 @@ def write_coin() -> str:
         for t in v["trades"][-300:]:
             by_why.setdefault(t.get("why", "?"), []).append(float(t["ret"]))
     rep["by_exit"] = {k: {"n": len(x), "avg": _avg(x)} for k, x in by_why.items()}
+    try:   # 💰 실전 (% 만 · 코인 이름·금액 없음)
+        from . import coinlive
+        rep["live"] = coinlive.pct_summary()
+    except Exception:
+        rep["live"] = {}
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     f = REPORT_DIR / "perf_COIN.json"
     f.write_text(json.dumps(_clean(rep), ensure_ascii=False, indent=1, default=str), encoding="utf-8")

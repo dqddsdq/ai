@@ -749,6 +749,16 @@ pre.result { background: var(--code-bg); border-radius: 10px; padding: 12px 14px
       <div class="page-head">🪙 코인</div>
       <p class="page-sub">코인원 공개 시세로 <b>가상으로만</b> 사고팔아요 (실제 주문 없음 · 키 없이 돌아감) · 24시간 · 보유 정리는 1초마다 확인 · 전략 여러 개를 각자 가상 장부로 비교해서 🎲 무작위 대조군보다 확실히 나은 전략을 찾아요.
         사기는 매도 1호가, 팔기는 매수 1호가로 불리하게 계산해요. 주식 자동매매와는 따로 돌아요.</p>
+      <div class="card"><b>💰 실전</b> <span class="muted" style="font-size:12.5px">증명된 가상 전략이 살 때만 따라 삼 · 봇이 산 코인만 팜 · 예산 안에서만</span>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="c-coin_live"> 💰 코인 실전 켜기 (끄면 새로 안 사고, 이미 산 건 규칙대로 마저 정리)</label>
+        <div class="trade-grid">
+          <label>실전 예산(원)<input id="c-coin_live_budget_krw" type="number" min="5500" step="1000"></label>
+          <label>따라 할 전략<select id="c-coin_live_strat"></select></label>
+          <label>하루 손해 한도(예산의 %)<input id="c-coin_live_max_loss_pct" type="number" min="1"></label>
+        </div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="coin-live-save">실전 설정 저장</button> <span class="muted" id="coin-live-out"></span></div>
+        <div id="coin-live" class="tlog" style="margin-top:8px;max-height:none"></div>
+      </div>
       <div class="card"><b>🔑 내 코인원 계좌</b> <span class="muted" style="font-size:12.5px">보기만 (주문·출금 기능 없음) · 이 PC 화면에만 보여요</span>
         <div id="coin-acct" class="tlog" style="margin-top:8px;max-height:none"></div>
       </div>
@@ -1599,6 +1609,18 @@ async function renderCoin(fillForm = true) {
       + (r.ret != null ? ` · 평단 대비 ${sg(r.ret)}` : "") + (r.locked ? ` <span class="muted">(주문에 묶인 것 있음)</span>` : "") + `</div>`).join("")
       + (a.err ? `<div class="muted">⚠️ ${esc(a.err)}</div>` : "")
     : `<span class="muted">${esc(a.msg || "")}</span>`;
+  const L = d.live || {};
+  $("#coin-live").innerHTML = `<div>${L.on ? "🟢 켜짐" : "⚪ 꺼짐"}${L.block && L.block !== "꺼짐" ? " · ⚠️ " + esc(L.block) : ""} · ${esc(L.why || "")}</div>`
+    + (L.n ? `<div>끝난 실전 ${L.n}건 평균 ${sg(L.avg)} · 승률 ${L.win}% · 오늘 ${won(L.pnl_today)} · 누적 ${won(L.total_pnl)}</div>` : "")
+    + (L.pos || []).map(p => `<div>📂 <b>${esc(p.coin)}</b> · ${esc(p.sid)} · ${won(p.cost)} · ${p.mins}분째 · 지금 ${sg(p.ret)} <span class="muted">(익절 +${(+p.tp).toFixed(2)}% · 손절 −${p.sl}%)</span></div>`).join("")
+    + (L.recent || []).slice(0, 10).map(t => `<div><span class="muted">${esc((t.out || "").slice(5, 16))}</span> <b>${esc((t.coin || "").toUpperCase())}</b> · ${esc(t.why || "")} ${t.ret == null ? "" : sg(t.ret)}${t.pnl != null ? " " + won(t.pnl) : ""}</div>`).join("");
+  if (fillForm && d.config) {
+    const sel = $("#c-coin_live_strat");
+    sel.innerHTML = `<option value="auto">🤖 알아서 (증명된 것)</option>` + (d.rows || []).filter(r => !["R0", "R1"].includes(r.id)).map(r => `<option value="${esc(r.id)}">${esc(r.id + " " + r.name)}</option>`).join("");
+    sel.value = d.config.coin_live_strat || "auto";
+    $("#c-coin_live").checked = !!d.config.coin_live;
+    ["coin_live_budget_krw", "coin_live_max_loss_pct"].forEach(k => $("#c-" + k).value = d.config[k] ?? "");
+  }
   if (d.fee) $("#coin-fee").textContent = `지금 계산: 판단 ${d.fee.judge}% · 실제 ${d.fee.real}% (사고팔 때 각각) — ${d.fee.auto ? "내 계좌 수수료 자동" : "설정값"}`;
   if (fillForm && d.config) {
     $("#c-coin_on").checked = !!d.config.coin_on;
@@ -1606,6 +1628,14 @@ async function renderCoin(fillForm = true) {
     ["coin_min_value", "coin_fee_pct", "coin_fee_event_pct", "coin_exit_sec", "coin_scan_sec"].forEach(k => $("#c-" + k).value = d.config[k] ?? "");
   }
 }
+$("#coin-live-save").onclick = async () => {
+  const on = $("#c-coin_live").checked;
+  if (on && !confirm("코인 실전을 켤까요? 실제 돈으로 사고팔아요 (예산 " + $("#c-coin_live_budget_krw").value + "원 안에서만 · 손해 날 수 있어요)")) return;
+  const r = await api("/api/coin/config", { coin_live: on, coin_live_budget_krw: $("#c-coin_live_budget_krw").value,
+    coin_live_strat: $("#c-coin_live_strat").value, coin_live_max_loss_pct: $("#c-coin_live_max_loss_pct").value });
+  $("#coin-live-out").textContent = r.ok === false ? "⚠️ " + (r.message || "저장 실패") : "저장했어요";
+  renderCoin(true);
+};
 $("#coin-save").onclick = async () => {
   const body = { coin_on: $("#c-coin_on").checked, coin_fee_auto: $("#c-coin_fee_auto").checked };
   ["coin_min_value", "coin_fee_pct", "coin_fee_event_pct", "coin_exit_sec", "coin_scan_sec"].forEach(k => body[k] = $("#c-" + k).value);
