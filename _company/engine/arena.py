@@ -263,6 +263,31 @@ def buckets(cd: dict, sit: str = "") -> list[str]:
     return out
 
 
+# ── 📏 스스로 정한 규칙(habit) 자동 검사 ──
+# 글로만 붙던 규칙을 진입 직전에 코드로 확인 → 어기면 '안 삼' (Claude 꺼도 적용)
+HABIT_WORDS = {   # 분류별 {구간 이름: 규칙 글에 쓰는 말} — 한 분류 안은 '또는', 분류끼리는 '그리고'
+    "sess": {"장 초반": ("장 초반", "초반", "개장 직후"), "프리장": ("프리장",), "전반": ("전반",), "후반": ("후반", "장 막판")},
+    "mood": {"하락장": ("하락장",), "보합": ("보합",), "상승장": ("상승장",)},
+    "late": {"늦은 진입": ("늦은 진입",)},
+    "news": {"뉴스 없음": ("뉴스 없음",), "공시 악재": ("공시 악재", "악재 공시")},
+}
+HABIT_NO = ("안 삼", "안 사", "안사", "사지", "피함", "피하", "피해", "금지", "않", "말 것", "건너", "패스", "쉼")
+
+
+def habit_conflict(habits: list | None, keys: list[str]) -> str:
+    """지금 구간(keys)에서 어기는 '안 산다' 규칙 (없으면 '')"""
+    ks = {p for k in keys or [] for p in str(k).split("·")}   # '장 초반·하락장' → 둘로
+    for h in habits or []:
+        t = str(h or "").replace("·", " ").replace("  ", " ")
+        if not any(w in t for w in HABIT_NO):
+            continue   # '안 산다' 류 규칙만 막음
+        conds = [[k for k, al in ws.items() if any(w in t for w in al)] for ws in HABIT_WORDS.values()]
+        conds = [c for c in conds if c]
+        if conds and all(any(w in ks for w in c) for c in conds):
+            return str(h)
+    return ""
+
+
 def _grade_index(d: dict) -> dict:
     """{참가자id: {"yes": [...], "no": [...], "by": {구간: {"yes": [...], "all": [...]}}}} — 채점 기록 한 번 훑어서 (최근 순서 유지)"""
     idx: dict[str, dict] = {}
@@ -539,6 +564,10 @@ def _decide(c: dict, market: str, sym: str, cd: dict, price: float, day: str, ai
                 if bk and random.random() >= EXPLORE:
                     skipped[a["id"]] = bk   # 🚫 이 구간에서 계속 진 AI → 안 물어보고 '안 삼'
                     continue
+                hb = habit_conflict(a.get("habits"), keys)
+                if hb:
+                    skipped[a["id"]] = "규칙: " + hb   # 📏 스스로 정한 규칙을 어기는 자리 → '안 삼'
+                    continue
                 asked.append({"id": a["id"], "name": a["name"],
                               "persona": a["persona"] + (f" (스스로 정한 규칙: {' / '.join(a['habits'])})" if a.get("habits") else ""),
                               "rec": _card_line(idx.get(a["id"]), keys),
@@ -656,15 +685,19 @@ def live_vote(market: str, day: str, sym: str, c: dict | None = None) -> tuple[s
     sit = _situation_now(c, market)
     hl = _hl(c)
     weights = d.get("weights") or {}
-    yes, skipped = [], []
+    yes, skipped, ruled = [], [], []
+    sit_keys = sit.split("·") if sit else []
     for i, aid in enumerate(live):
         if aid in v[sym] and aid in by:
-            if _weak_here(by[aid], d["ctrl"], sit, hl):
+            hb = habit_conflict(by[aid].get("habits"), sit_keys)   # 📏 진입 직전 상황으로 다시 검사
+            if hb:
+                ruled.append(f"{by[aid]['name']}('{hb}')")
+            elif _weak_here(by[aid], d["ctrl"], sit, hl):
                 skipped.append(by[aid]["name"])
             else:
                 yes.append((i, aid))
     if not yes:
-        return "no", ({"skipped": skipped, "sit": sit} if skipped else None)
+        return "no", ({"skipped": skipped, "ruled": ruled, "sit": sit} if skipped or ruled else None)
     i, aid = yes[0]
     share = sum(float(weights.get(a, 1 / len(live))) for _, a in yes)
     size = round(min(1.0, max(0.25, share * len(live))), 2)

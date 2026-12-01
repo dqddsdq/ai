@@ -2011,6 +2011,8 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                     results.append(f"{sym}: 🏟️ 리그 AI 들이 판단 중 (끝나면 바로 다시 확인)"); continue
                 if vs_ == "yes":
                     arena_pick = who_
+                elif who_ and who_.get("ruled"):   # 📏 찬성한 AI 가 스스로 정한 규칙을 지금 어김 → 실전 안 감
+                    _note_skip(sym, f"📏 {who_['sit']} — {', '.join(who_['ruled'])} 자기 규칙 위반이라 실전 안 감")
                 elif who_ and who_.get("skipped"):   # 🧭 이 상황에선 대조군보다 못했던 AI 라 실전으로 안 감
                     _note_skip(sym, f"🧭 {who_['sit']} 에선 {', '.join(who_['skipped'])} 성적이 무작위 대조군보다 못해서 실전 안 감")
             buy_live = lane_live(c, style)   # 🔒 가상 AI 는 가상 장부로만
