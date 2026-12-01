@@ -137,7 +137,7 @@ def draw(sym: str, interval: str = "1d", count: int | None = None, lines: dict |
     for i, c in enumerate(cs):
         col = UP if c["c"] >= c["o"] else DOWN
         vh = c["v"] / vmax * VOL_H
-        d.rectangle([x(i) - body / 2, y0_vol + VOL_H - vh, x(i) + body / 2, y0_vol + VOL_H], fill=col + (0,) if False else tuple(min(255, v + 90) for v in col))
+        d.rectangle([x(i) - body / 2, y0_vol + VOL_H - vh, x(i) + body / 2, y0_vol + VOL_H], fill=tuple(min(255, v + 90) for v in col))
     # 이동평균
     for nma in ((5, 20, 60) if interval == "1d" else (5, 20)):
         if n > nma:

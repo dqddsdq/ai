@@ -169,10 +169,15 @@ def fill_all():
     for o in S["orders"]:
         if o["status"] == "PENDING":
             o["status"] = "FILLED"; o["execution"] = {"filledQuantity": o["quantity"], "averageFilledPrice": o["price"]}
+            q0 = float(S["hold"].get(o["symbol"], ("0", "0"))[0])
             if o["side"] == "BUY":
-                S["hold"][o["symbol"]] = (o["quantity"], o["price"])
-            else:
-                S["hold"].pop(o["symbol"], None)
+                S["hold"][o["symbol"]] = (str(q0 + float(o["quantity"])), o["price"])
+            else:   # 판 만큼만 줄임 (나눠 팔기)
+                left = q0 - float(o["quantity"])
+                if left > 1e-9:
+                    S["hold"][o["symbol"]] = (str(left), S["hold"][o["symbol"]][1])
+                else:
+                    S["hold"].pop(o["symbol"], None)
 
 
 CASES = []
@@ -819,6 +824,176 @@ def 자체_모델로_Claude_없이_매수_판단과_리그(at, picker, tmp):
         assert v == {"a": True, "b": False}, v
     finally:
         pv.chat = orig
+
+
+def _bot_qty(at, sym):
+    return float((at.state().get("bot_pos") or {}).get(sym, {}).get("qty", 0))
+
+
+def _sells_after(n0, sym=None):
+    return [(b["symbol"], int(float(b["quantity"])), float(b["price"])) for p, b in S["posts"][n0:]
+            if p == "/api/v1/orders" and b.get("side") == "SELL" and (sym is None or b["symbol"] == sym)]
+
+
+@case
+def 나눠_익절_뒤_고점_대비_하락이면_나머지_팔림(at, picker, tmp):
+    fresh(at, picker, tmp, partial_tp_pct=4, partial_tp_ratio=0.5, trail_pct=4, take_profit_pct=30, pick_count=1, trail_wide_after_pct=100)
+    at.run_once(); fill_all(); at.run_once(exits_only=True)
+    sym = next(iter(at.state()["bot_pos"]))
+    q0 = _bot_qty(at, sym)
+    assert q0 >= 2, ("나눠 팔 만큼 안 삼", q0)
+    S["mult"][sym] = 1.06   # +5% 근처 → 나눠 팔기
+    n0 = len(S["posts"]); at.run_once(exits_only=True)
+    s1 = _sells_after(n0, sym)
+    assert s1 and s1[0][1] == int(q0 * 0.5), ("나눠 팔기 수량", s1, q0)
+    fill_all(); at.run_once(exits_only=True)
+    assert abs(_bot_qty(at, sym) - (q0 - int(q0 * 0.5))) < 1e-9, ("나눠 판 뒤 남은 수량", _bot_qty(at, sym))
+    S["mult"][sym] = 1.15; at.run_once(exits_only=True)   # 고점
+    S["mult"][sym] = 1.09   # 고점 대비 -5% → 남은 물량 정리
+    n0 = len(S["posts"]); at.run_once(exits_only=True)
+    s2 = _sells_after(n0, sym)
+    assert s2 and s2[0][1] == int(q0 - int(q0 * 0.5)), ("고점 대비 하락 매도 수량", s2)
+    assert all(x[0] != "AAPL" for x in _sells_after(0)), "사장님 주식을 팜"
+
+
+@case
+def 장_마감_전에는_봇_주식만_정리(at, picker, tmp):
+    fresh(at, picker, tmp)
+    at.run_once(); fill_all(); at.run_once(exits_only=True)
+    held = dict(at.state()["bot_pos"])
+    assert held
+    MIN[0] = 380
+    n0 = len(S["posts"]); at.run_once(exits_only=True)
+    sold = {x[0]: x[1] for x in _sells_after(n0)}
+    assert set(sold) == set(held), ("마감 정리 안 된 종목", sold, held)
+    assert all(sold[k] == int(held[k]["qty"]) for k in sold), ("봇 수량만큼만 팔아야", sold, held)
+    assert "AAPL" not in sold, "사장님 주식을 마감 정리함"
+    n0 = len(S["posts"]); at.run_once()
+    assert not [1 for p, b in S["posts"][n0:] if b.get("side") == "BUY"], "마감 전에 새로 삼"
+
+
+@case
+def 오래된_미체결은_상태_이름이_달라도_자동_취소(at, picker, tmp):
+    fresh(at, picker, tmp)
+    at.run_once()
+    assert S["orders"], "주문이 안 나감"
+    for o in S["orders"]:
+        o["status"] = "ACCEPTED"   # 토스가 PENDING 대신 다른 이름을 줘도
+        o["orderedAt"] = (datetime.now(timezone.utc) - timedelta(minutes=90)).isoformat().replace("+00:00", "Z")
+    _orig = H.do_GET
+    def get(self):   # 미체결 목록에 ACCEPTED 도 나오게
+        if self.path.startswith("/api/v1/orders?") or self.path == "/api/v1/orders":
+            return self._j(200, {"result": {"orders": [o for o in S["orders"] if o["status"] in ("PENDING", "ACCEPTED")], "nextCursor": None, "hasNext": False}})
+        return _orig(self)
+    H.do_GET = get
+    try:
+        n0 = len(S["posts"]); at.run_once(exits_only=True)
+        assert any(p.endswith("/cancel") for p, _ in S["posts"][n0:]), "90분 묵은 미체결을 안 취소함"
+    finally:
+        H.do_GET = _orig
+
+
+@case
+def 부분_체결이면_체결된_수량만_장부에_들어가고_그만큼만_팜(at, picker, tmp):
+    fresh(at, picker, tmp, pick_count=1)
+    at.run_once()
+    o = next(o for o in S["orders"] if o["side"] == "BUY")
+    q = int(float(o["quantity"]))
+    assert q >= 2
+    half = q // 2
+    o["status"] = "PARTIAL_FILLED"; o["execution"] = {"filledQuantity": str(half), "averageFilledPrice": o["price"]}
+    S["hold"][o["symbol"]] = (str(half), o["price"])
+    at.run_once(exits_only=True)
+    assert abs(_bot_qty(at, o["symbol"]) - half) < 1e-9, ("부분 체결 수량", _bot_qty(at, o["symbol"]), half)
+    o["status"] = "CANCELED"   # 나머지는 취소됨
+    S["mult"][o["symbol"]] = 0.9   # 손절
+    n0 = len(S["posts"]); at.run_once(exits_only=True)
+    sells = _sells_after(n0, o["symbol"])
+    assert sells and sells[0][1] == half, ("체결된 만큼만 팔아야", sells, half)
+
+
+@case
+def 사장님이_같은_종목을_더_갖고_있어도_봇_수량만_팜(at, picker, tmp):
+    fresh(at, picker, tmp, pick_count=1)
+    at.run_once(); fill_all(); at.run_once(exits_only=True)
+    sym = next(iter(at.state()["bot_pos"]))
+    bq = int(_bot_qty(at, sym))
+    S["hold"][sym] = (str(bq + 7), S["hold"][sym][1])   # 사장님이 같은 종목 7주를 직접 더 삼
+    S["mult"][sym] = 0.9
+    n0 = len(S["posts"]); at.run_once(exits_only=True)
+    sells = _sells_after(n0, sym)
+    assert sells and sells[0][1] == bq, ("봇이 산 수량만 팔아야", sells, bq)
+
+
+@case
+def 현금이_적으면_그_안에서만_삼(at, picker, tmp):
+    fresh(at, picker, tmp)
+    S["usd"] = "30"   # 현금 30달러뿐 (SURG 25달러·PUMP 9.8달러)
+    at.run_once()
+    spent = sum(float(b["price"]) * float(b["quantity"]) for p, b in S["posts"] if p == "/api/v1/orders" and b.get("side") == "BUY")
+    assert spent <= 30.0 + 1e-6, ("현금보다 많이 주문 (미수)", spent)
+
+
+@case
+def 손절_매도가_안_팔리면_더_낮게_다시_냄(at, picker, tmp):
+    fresh(at, picker, tmp, stop_resell_sec=10)
+    at.run_once(); fill_all(); at.run_once(exits_only=True)
+    sym = next(iter(at.state()["bot_pos"]))
+    S["mult"][sym] = 0.95
+    n0 = len(S["posts"]); at.run_once(exits_only=True)
+    first = _sells_after(n0, sym)
+    assert first
+    for o in S["orders"]:   # 안 팔린 채 30초 지남
+        if o["side"] == "SELL" and o["status"] == "PENDING":
+            o["orderedAt"] = (datetime.now(timezone.utc) - timedelta(seconds=40)).isoformat().replace("+00:00", "Z")
+    S["mult"][sym] = 0.93
+    n1 = len(S["posts"]); at.run_once(exits_only=True); at.run_once(exits_only=True)
+    assert any(p.endswith("/cancel") for p, _ in S["posts"][n1:]), "안 팔린 손절 주문을 안 취소함"
+    again = _sells_after(n1, sym)
+    assert again and again[0][2] < first[0][2], ("더 낮은 값으로 다시 내야", first, again)
+    assert again[0][1] == first[0][1], ("다시 낼 때도 봇 수량만", first, again)
+
+
+@case
+def 가상_장부도_손절로_팔리고_실전_주문은_없음(at, picker, tmp):
+    fresh(at, picker, tmp, mode="paper")
+    at.run_once()
+    pp = dict(at.state()["paper"]["positions"])
+    assert pp and not posted("BUY"), ("가상 모드인데 실전 주문", posted("BUY"))
+    cash0 = float(at.state()["paper"]["cash"])
+    sym = next(iter(pp))
+    S["mult"][sym] = 0.9
+    at.run_once(exits_only=True)
+    assert sym not in at.state()["paper"]["positions"], "가상 손절이 안 됨"
+    assert float(at.state()["paper"]["cash"]) > cash0, "가상 매도 대금이 안 돌아옴"
+    assert not posted("SELL"), "가상 매도가 실전 주문으로 나감"
+
+
+@case
+def 긴급_정지는_봇_주문만_취소하고_주식은_안_팜(at, picker, tmp):
+    fresh(at, picker, tmp)
+    at.run_once()
+    S["orders"].append({"orderId": "mine1", "symbol": "AAPL", "side": "BUY", "quantity": "1", "price": "180", "status": "PENDING",
+                        "orderedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "execution": {"filledQuantity": "0"}})
+    n0 = len(S["posts"])
+    r = at.emergency_stop()
+    cancels = [p.split("/")[4] for p, _ in S["posts"][n0:] if p.endswith("/cancel")]
+    assert cancels and "mine1" not in cancels, ("사장님 주문을 취소했거나 봇 주문을 안 취소함", cancels)
+    assert not _sells_after(n0), "긴급 정지가 주식을 팜"
+    assert at.config()["mode"] == "off", r
+
+
+@case
+def 손해_보고_판_종목은_그날_다시_안_삼(at, picker, tmp):
+    fresh(at, picker, tmp, no_rebuy_after_loss=True)
+    at.run_once(); fill_all(); at.run_once(exits_only=True)
+    sym = next(iter(at.state()["bot_pos"]))
+    S["mult"][sym] = 0.9
+    at.run_once(exits_only=True); fill_all(); at.run_once(exits_only=True)
+    assert sym not in at.state()["bot_pos"], "손절이 안 끝남"
+    S["mult"][sym] = 1.0   # 다시 급등 조건
+    n0 = len(S["posts"]); at.run_once(); at.run_once()
+    assert not [b for p, b in S["posts"][n0:] if b.get("side") == "BUY" and b.get("symbol") == sym], "손해 본 종목을 그날 다시 삼"
 
 
 def main() -> int:

@@ -177,26 +177,6 @@ def _has_key(env: str) -> bool:
     return bool(value) and not any(w in value.lower() for w in ("your", "xxx", "here", "<", "example"))
 
 
-def is_ready(spec: ModelSpec) -> bool:
-    """지금 바로 쓸 수 있는지 (키·설치·실행 여부). 안 되면 다른 AI 로 대체할 때 씀."""
-    import time
-
-    p = spec.provider
-    if COOLDOWN.get(p, 0) > time.time():
-        return False
-    if p == "claudecode":
-        return bool(claude_cli())
-    if p == "freellm":
-        return bool(os.getenv("FREELLM_URL") and _has_key("FREELLM_API_KEY") and _freellm_alive())
-    if p == "gemini":
-        return _has_key("GEMINI_API_KEY") or _has_key("GOOGLE_API_KEY")
-    if p == "local" or p in LOCAL_SERVERS:
-        names = [p] if p != "local" else (["local"] if os.getenv("LOCAL_BASE_URL") else list(LOCAL_SERVERS))
-        return any(probe_local(n, timeout=0.8) is not None for n in names)
-    env = KEY_ENV.get(p)
-    return True if env is None else _has_key(env)
-
-
 def provider_status() -> list[tuple[str, str, bool]]:
     """(제공자, 기본 모델, 키 설정 여부) 목록."""
     rows = []
@@ -258,25 +238,6 @@ def chat(
 
 
 _ALIVE_CACHE: dict[str, tuple[float, bool]] = {}
-
-
-def _freellm_alive() -> bool:
-    """FreeLLMAPI 가 켜져 있는지 (30초 캐시). 아무 HTTP 응답이라도 오면 켜진 것."""
-    import time
-
-    url = os.getenv("FREELLM_URL", "").rstrip("/")
-    hit = _ALIVE_CACHE.get(url)
-    if hit and hit[0] > time.time():
-        return hit[1]
-    try:
-        import requests
-
-        requests.get(url, timeout=1.5)
-        alive = True
-    except Exception:
-        alive = False
-    _ALIVE_CACHE[url] = (time.time() + 30, alive)
-    return alive
 
 
 # ── FreeLLMAPI (내 PC의 무료 AI 중계기) ───────────────────────────────────

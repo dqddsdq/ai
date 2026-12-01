@@ -34,14 +34,6 @@ def list_teams() -> list[str]:
     return list_agents()
 
 
-def team_of(agent_id: str) -> str:
-    return agent_id
-
-
-def team_members(team: str) -> list[str]:
-    return [team] if (AGENTS_DIR / team).is_dir() else []
-
-
 def agent_summary(agent_id: str) -> str:
     goal = _read(AGENTS_DIR / agent_id / "goal.md")
     return goal.splitlines()[0] if goal else "자동매매 엔진과 대화"

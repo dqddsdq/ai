@@ -655,25 +655,6 @@ def _backfill_swing(mode_key: str, market: str, fx: float, limit: int = 3) -> li
     return out
 
 
-def signal_trend(closes: list[float], price: float, qty: float, avg: float, c: dict) -> tuple[str, str]:
-    series = closes + [price]
-    ma20, ma60, rsi = _ma(series, 20), _ma(series, 60), _rsi(series)
-    if qty > 0 and avg > 0:
-        pnl = (price / avg - 1) * 100
-        if pnl <= -c["stop_loss_pct"]:
-            return "SELL", f"손절: 평단 대비 {pnl:.1f}%"
-        if pnl >= c["take_profit_pct"]:
-            return "SELL", f"익절: 평단 대비 +{pnl:.1f}%"
-        if ma20 and price < ma20 * 0.99:
-            return "SELL", f"추세 이탈: 20일선({ma20:,.2f}) 아래"
-        return "HOLD", f"보유 유지 (평단 대비 {pnl:+.1f}%)"
-    if not (ma20 and ma60 and rsi is not None):
-        return "HOLD", "차트 데이터 부족"
-    if price > ma20 > ma60 and 45 <= rsi <= c["rsi_max_buy"]:
-        return "BUY", f"상승 추세: 현재가 > 20일선 > 60일선, RSI {rsi:.0f}"
-    return "HOLD", f"조건 안 맞음 (RSI {rsi:.0f})"
-
-
 VOL_TRAIL_MIN, VOL_TRAIL_MAX = 3.0, 8.0   # 변동성 기준 허용 범위(%) — 밖이면 swing_trail_pct
 
 
@@ -1438,7 +1419,7 @@ def _reconcile(fx: float) -> None:
             st = r.get("status") or ""
             if st:
                 rec["status"] = st.lower()
-            if st in ("FILLED", "CANCELED", "REJECTED", "REPLACED"):
+            if st and st not in toss.OPEN_STATUS:   # 끝난 주문 (체결·취소·거절·만료 등 — 봇 장부와 같은 기준)
                 rec["final"] = True
             _save(s)
         if delta > 0:
@@ -1654,7 +1635,7 @@ def _cancel_stale(minutes: float) -> None:
             t = t if t.tzinfo else t.replace(tzinfo=KST)
         except ValueError:
             continue
-        if now - t > timedelta(minutes=limit) and o.get("status") in ("PENDING", "PARTIAL_FILLED"):
+        if now - t > timedelta(minutes=limit) and str(o.get("status") or "PENDING").upper() in toss.OPEN_STATUS:   # 미체결 상태 이름이 무엇이든 (OPEN·ACCEPTED·PARTIALLY_FILLED 등)
             try:
                 toss.cancel_order(o["orderId"])
                 event("자동 취소", f"{o.get('symbol')} {limit:g}분 넘게 미체결 → 취소", symbol=o.get("symbol"))
@@ -1861,7 +1842,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
     same: dict = {}   # 같은 '건수·기대값'으로 묶인 후보 → 묶음 기준을 기록에 남김
     for sym, cd in cands.items():
         same.setdefault((cd["style"], cd["est"]["n"], cd["est"]["ev"]), []).append(sym)
-    for (sty, n_, ev_), syms in same.items():
+    for (_sty, n_, ev_), syms in same.items():
         if len(syms) >= 2:
             gs = sorted({cands[x]["est"].get("group", "?") for x in syms})
             results.append(f"🧮 {len(syms)}종목이 같은 추정({n_}건 · 기대 {ev_:+.2f}%): " + ", ".join(syms[:6]) + (" 외" if len(syms) > 6 else "")
@@ -3009,18 +2990,6 @@ def start(log_fn=print) -> None:
         watch1s.start(log_fn)
     except Exception as e:
         log_fn(f"🤖 [오류] 1초 감시 시작: {type(e).__name__}: {e}")
-
-
-ASK_WORDS = re.compile(r"자동\s*매매|봇|자동으로\s*(산|판|사|팔)|알아서\s*(산|판)|오늘\s*(매매|거래|수익|손익)|이번\s*달\s*(수익|목표)")
-
-
-def summary_for_prompt() -> str:
-    """채팅 AI 에게 붙여줄 '자동매매가 한 일' 요약 — 돌리는 시장 전부"""
-    parts = []
-    for m in markets():
-        with in_market(m):
-            parts.append(f"[{'🇺🇸 미장' if m == 'US' else '🇰🇷 국장'}]\n" + _summary_one().replace("<autotrade>", "").replace("</autotrade>", "").strip())
-    return "<autotrade>\n" + "\n\n".join(parts) + "\n</autotrade>"
 
 
 def _summary_one() -> str:
