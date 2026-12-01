@@ -236,10 +236,53 @@ def calib_p(market: str | None, p: float) -> float:
     return p
 
 
+# ── 4. 매수 가뭄 (후보는 있는데 며칠째 0건 → 관문을 '가상으로 배우기'로) ──
+DROUGHT_DAYS, DROUGHT_MIN_CANDS = 2, 10
+_dr_cache: dict = {}
+
+
+def drought(market: str) -> int:
+    """끝난 거래일 중 최근 연속으로 '단타 후보 10개↑인데 단타 매수(실전·가상) 0건'인 날 수 (2일 미만이면 0) · 10분 보관"""
+    hit = _dr_cache.get(market)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    from . import picker
+    today = picker.session_date(market)
+    with tl._lock:
+        d = tl._load()
+        days = sorted(k.split(":", 1)[1] for k, w in d["watch"].items()
+                      if k.startswith(market + ":") and len(w) >= DROUGHT_MIN_CANDS and k.split(":", 1)[1] < today)
+        bought = {t.get("day") for t in d["trades"] if tl._tm(t) == market and tl._ts(t) == "surge"}   # 후보가 단타 후보라 단타 매수만 셈
+    n = 0
+    for day in reversed(days):
+        if day in bought:
+            break
+        n += 1
+    n = n if n >= DROUGHT_DAYS else 0
+    _dr_cache[market] = (time.time(), n)
+    return n
+
+
+def drought_review(market: str) -> str:
+    _dr_cache.pop(market, None)
+    n = drought(market)
+    with _lock:
+        d = load(market)
+        was = int(d.get("drought") or 0)
+        d["drought"] = n
+        store.save(_file(market), d)
+    if n and not was:
+        return (f"🔁 매수 가뭄: 후보는 매일 있는데 {n}거래일째 매수 0건 → 오늘부터 부드러운 관문(시간대·추격·반등·분위기 등)에 걸린 후보도 "
+                "가상으로 사서 그 관문이 맞는지 배워요 (실전 돈은 그대로 · 사면 자동으로 풀림)")
+    if was and not n:
+        return "🔁 매수 가뭄 풀림 — 관문이 원래대로 돌아왔어요"
+    return ""
+
+
 def review(market: str) -> list[str]:
     """매일 복기 때: 세 가지 다시 계산 → 바뀐 것만 알림 문구"""
     out = []
-    for fn in (veto_review, bucket_review, calib_review, tl.core_check):
+    for fn in (drought_review, veto_review, bucket_review, calib_review, tl.core_check):
         try:
             m = fn(market)
             if m:
@@ -253,6 +296,8 @@ def text(market: str) -> str:
     d = load(market)
     vs = d.get("veto_stat") or {}
     parts = []
+    if d.get("drought"):
+        parts.append(f"🔁 매수 가뭄 {d['drought']}거래일 — 관문에 걸린 후보도 가상으로 사서 다시 배우는 중")
     if vs:
         parts.append(f"🤖 AI 반대 검증: 막은 종목 {vs['n']}건 평균 {vs['veto_avg']:+.2f}% vs AI 가 산 거래 {vs['bought_n']}건 {vs['bought_avg']:+.2f}% → "
                      + ("반대해도 금액 50%로 삼" if d.get("veto_mode") == "shrink" else "반대하면 안 삼"))

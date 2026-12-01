@@ -113,6 +113,7 @@ DEFAULTS = {
     "arena_replay": True,          # 📼 AI 리그 과거 장 복습: 장 닫힌 뒤 지난 30일 후보를 그 시점 차트로 다시 판단 → 실제 결과로 채점 (공부용)
     "arena_replay_per_day": 60,    #    하루 복습 후보 수 (후보 하나에 AI 1번 · 토요일은 3배)
     "arena_replay_market": True,   #    🌐 우리가 고른 후보가 모자라면 시장 전체(거래 많은 150종목)의 과거 급등일로 채움
+    "relook": True,                # 🔁 부드러운 관문에 걸리면 한 번 더 판단 (자체 모델이 확실하면 삼 · 매수 가뭄이면 가상으로 배움)
     "paper_learn": True,           # 📘 가상 장부는 기대 마이너스여도 최소 금액으로 사서 계속 배움 (학습 멈춤 방지 · 실전은 그대로 건너뜀)
     "swing_auto_off": True,        # 📉 1호 스윙(가상)이 30일·30건↑ 평균 마이너스면 자동으로 쉬게
     "arena_on": True,              # 🏟️ AI 리그: 성격 다른 AI 들이 가상으로만 매매 → 매주 꼴찌 탈락·1등 변형 투입
@@ -1645,6 +1646,28 @@ def _cancel_stale(minutes: float) -> None:
                 event("오류", f"취소 실패 {o.get('symbol')}: {e}")
 
 
+def _relook(market: str, cd: dict, c: dict, gate: str, minutes) -> tuple[str, str] | None:
+    """🔁 다시 판단 (부드러운 관문에 걸렸을 때 한 번 더): ('keep' 그대로 진행 · 'paper' 가상으로만, 이유) · None 이면 그대로 안 삼
+    - 자체 모델(검증 통과)이 확실히 좋다고 보면(승률 55%↑ · 기대 +0.5%↑) → 그대로 진행 (실전이면 실전 · 실전 관문은 이미 통과한 상태)
+    - 매수 가뭄(후보는 있는데 이틀째 0건)이면 → 가상으로 사서 이 관문이 맞는지 배움
+    손실 한도·현금·공시 악재·재진입 금지·장 마감·토스 장애·급락장 같은 안전 관문엔 안 씀"""
+    if not c.get("relook", True):
+        return None
+    try:
+        r = selfmodel.predict(market, (cd or {}).get("features") or {}, minutes)
+    except Exception:
+        r = None
+    if r and r["p"] >= 0.55 and r["ev"] >= 0.5:
+        return "keep", f"🔁 다시 판단: '{gate}' 에 걸렸지만 자체 모델 승률 {r['p'] * 100:.0f}% · 기대 {r['ev']:+.2f}% → 삼"
+    try:
+        dr = edge.drought(market)
+    except Exception:
+        dr = 0
+    if dr:
+        return "paper", f"🔁 다시 판단: 후보는 있는데 {dr}거래일째 매수 0건 → '{gate}' 걸린 후보도 가상으로 사서 이 관문이 맞는지 배움"
+    return None
+
+
 def _orphan_alert(s: dict, market: str, mode: str) -> None:
     """가상·꺼짐 모드에선 실전 보유를 관리 안 함 → 봇 장부에 실전 보유가 남아 있으면 하루 한 번 알림 (자동으로 팔진 않음)"""
     left = {k: v for k, v in (s.get("bot_pos") or {}).items() if _mkt(k) == market and float(v.get("qty") or 0) > 0}
@@ -2098,15 +2121,27 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
             if style == "surge" and minutes is not None and minutes >= 0:
                 chg0 = float(((cands.get(sym) or {}).get("features") or {}).get("change") or 0)
                 if chg0 < float(c.get("surge_min_change_regular", 0) or 0):
-                    results.append(f"{sym}: 📈 정규장 급등주는 +{c['surge_min_change_regular']:g}% 이상만 (지금 {chg0:+.1f}%)"); continue
+                    _rl = _relook(market, cands.get(sym) or {}, c, "정규장 상승률 미달", minutes)
+                    if not _rl:
+                        results.append(f"{sym}: 📈 정규장 급등주는 +{c['surge_min_change_regular']:g}% 이상만 (지금 {chg0:+.1f}%)"); continue
+                    buy_live = buy_live and _rl[0] == "keep"
+                    proof_note = " · ".join(x for x in (proof_note, _rl[1]) if x)
                 if c.get("surge_buy_cutoff_min") and minutes > float(c["surge_buy_cutoff_min"]):
-                    results.append(f"{sym}: 🕒 정규장 {minutes}분째 — {c['surge_buy_cutoff_min']:g}분 뒤엔 급등주 새로 안 삼"); continue
+                    _rl = _relook(market, cands.get(sym) or {}, c, "늦은 시간", minutes)
+                    if not _rl:
+                        results.append(f"{sym}: 🕒 정규장 {minutes}분째 — {c['surge_buy_cutoff_min']:g}분 뒤엔 급등주 새로 안 삼"); continue
+                    buy_live = buy_live and _rl[0] == "keep"
+                    proof_note = " · ".join(x for x in (proof_note, _rl[1]) if x)
             if minutes is not None and minutes < 0 and state().get("no_premarket_until", "") >= datetime.now(KST).strftime("%Y-%m-%d"):
                 results.append(f"{sym}: 토스가 프리장 주문을 안 받아서 정규장부터 삼"); continue
             if target_hit and c["stop_at_target"]:
                 results.append(f"{sym}: 이번 달 목표 달성 → 새로 안 삼"); continue
             if stop_why and style == "surge":
-                results.append(f"{sym}: 📚 장중 학습 — {stop_why}"); continue
+                _rl = _relook(market, cands.get(sym) or {}, c, "연속 손실 쉬기", minutes)
+                if not _rl:
+                    results.append(f"{sym}: 📚 장중 학습 — {stop_why}"); continue
+                buy_live = buy_live and _rl[0] == "keep"
+                proof_note = " · ".join(x for x in (proof_note, _rl[1]) if x)
             try:   # 📉 시장 분위기 · 🕐 지는 시간대 · 🧺 업종 쏠림 · ⚠️ 토스 장애 (사는 것만 줄임)
                 gate_mult, gate_why = extras.buy_gate(sym, style, minutes, market, list(pos), c)
             except Exception as e:
@@ -2114,7 +2149,12 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 results.append(f"{sym}: 관문 확인 오류 {type(e).__name__}")
             if gate_mult <= 0:
                 _note_skip(sym, gate_why)
-                results.append(f"{sym}: {gate_why}"); continue
+                _rl = None if "토스" in str(gate_why) else _relook(market, cands.get(sym) or {}, c, "시장 분위기·시간대·업종", minutes)
+                if not _rl:
+                    results.append(f"{sym}: {gate_why}"); continue
+                buy_live = buy_live and _rl[0] == "keep"
+                gate_mult, gate_why = 1.0, ""
+                proof_note = " · ".join(x for x in (proof_note, _rl[1]) if x)
             if style == "surge" and c.get("open_weak_skip", True) and minutes is not None and 0 <= minutes < float(c.get("open_weak_min", 30) or 0):
                 try:   # 🌅 장 초반 + 지수 하락이면 급등주 건너뜀 (거래량 폭발 진입 손실 방지)
                     ich = extras.index_change(market)
@@ -2123,7 +2163,11 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 if ich is not None and ich <= -float(c.get("open_weak_idx_pct", 0.5)):
                     ow_why = f"🌅 정규장 {minutes}분째(초반 {c.get('open_weak_min', 30):g}분) · 지수 {ich:+.1f}% — 초반 약세장이라 급등주 안 삼"
                     _note_skip(sym, ow_why)
-                    results.append(f"{sym}: {ow_why}"); continue
+                    _rl = _relook(market, cands.get(sym) or {}, c, "초반 약세장", minutes)
+                    if not _rl:
+                        results.append(f"{sym}: {ow_why}"); continue
+                    buy_live = buy_live and _rl[0] == "keep"
+                    proof_note = " · ".join(x for x in (proof_note, _rl[1]) if x)
             try:   # 🧾 진입 직전 장 초반·하락장 필터가 실제로 어떻게 적용됐는지 (기록만 · 매수엔 영향 없음)
                 flt_txt = _entry_filter_text(style, minutes, market, gate_mult, c)
             except Exception as e:
@@ -2153,7 +2197,11 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 if not ok_f:
                     f_note = f"📉 직전 5분 하락 중 (5분 상승 {run5_f:+.2f}%) → 안 삼"
                     _note_buy_skip(sym, f_note)
-                    results.append(f"{sym}: {f_note}"); continue
+                    _rl = _relook(market, cands.get(sym) or {}, c, "직전 5분 하락", minutes)
+                    if not _rl:
+                        results.append(f"{sym}: {f_note}"); continue
+                    buy_live = buy_live and _rl[0] == "keep"
+                    proof_note = " · ".join(x for x in (proof_note, _rl[1]) if x)
                 if run5_f is not None:
                     chase_m = {"run5": run5_f}   # 📝 직전 5분 추세를 why_buy 에 (고점 필터 값이 있으면 그걸로 덮임)
             if style == "surge" and c.get("chase_filter", True):   # 🧗 고점 추격 필터 (진입 직후 역행 방지)
@@ -2164,14 +2212,22 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 chase_m = {**chase_m, **(ch_m or {})}   # 5분 추세 값 유지
                 if not ok_c:
                     _note_skip(sym, f"🧗 {chase_note}")
-                    results.append(f"{sym}: 🧗 {chase_note} → 안 삼"); continue
+                    _rl = _relook(market, cands.get(sym) or {}, c, "고점 추격", minutes)
+                    if not _rl:
+                        results.append(f"{sym}: 🧗 {chase_note} → 안 삼"); continue
+                    buy_live = buy_live and _rl[0] == "keep"
+                    proof_note = " · ".join(x for x in (proof_note, _rl[1]) if x)
             if style == "surge" and c.get("rebound_entry", True):   # 🔄 반등 확인 후 진입 (확인 못 하면 안 삼)
                 try:
                     ok_r, rb_m, rb_note = rebound_check(sym, price, minutes, c)
                 except Exception as e:
                     ok_r, rb_m, rb_note = False, {}, f"반등 확인 오류({type(e).__name__})"
                 if not ok_r:   # 대기는 자주 생겨서 이벤트 대신 결과 줄에만
-                    results.append(f"{sym}: 🔄 {rb_note} → 안 삼"); continue
+                    _rl = _relook(market, cands.get(sym) or {}, c, "반등 확인 전", minutes)
+                    if not _rl:
+                        results.append(f"{sym}: 🔄 {rb_note} → 안 삼"); continue
+                    buy_live = buy_live and _rl[0] == "keep"
+                    proof_note = " · ".join(x for x in (proof_note, _rl[1]) if x)
                 chase_m = {**chase_m, **rb_m}   # 근거 수치를 why_buy·학습 기록에
                 try:   # 🔄 근거 수치를 주문 이유에도
                     rb_txt = (f"눌림 {float(rb_m.get('rb_pullback', 0)):.2f}% · 연속 상승 {int(rb_m.get('rb_up_bars', 0))}봉 · "
@@ -3110,7 +3166,7 @@ LABELS = {"live_quality": "실전은 강한 신호만", "live_quality_change": "
           "time_stop_up_pct": "시간 손절 최소 상승(%)", "stop_slip_pct": "손절 매도 지정가 여유(%)", "stop_resell_sec": "매도 재주문(초)",
           "surge_min_change_regular": "정규장 급등 최소 상승률(%)", "surge_buy_cutoff_min": "급등주 매수 마감(분)", "open_weak_skip": "초반 약세장 건너뛰기", "open_weak_min": "초반 기준(분)", "open_weak_idx_pct": "초반 지수 -%면 안 삼","regime_on": "시장 분위기 필터", "regime_half_pct": "지수 -%면 급등주 절반", "regime_stop_pct": "지수 -%면 급등주 안 삼",
           "tod_filter": "지는 시간대 피하기", "max_per_sector": "같은 업종 최대 보유", "backup_on": "매일 백업", "weekly_report": "주간 성적표",
-          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "paper_learn": "가상은 기대 마이너스여도 배우려고 삼", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
+          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "paper_learn": "가상은 기대 마이너스여도 배우려고 삼", "relook": "관문에 걸리면 한 번 더 판단", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
           "max_order_krw": "한 번 주문 최대(원)", "max_position_krw": "종목당 최대(원)", "max_orders_per_day": "하루 매수 횟수",
           "max_daily_loss_pct": "하루 손실 한도(예산 %)", "max_daily_loss_krw": "하루 손실 한도(원)", "stop_loss_pct": "손절(%)",
           "take_profit_pct": "남은 물량 익절(%)", "partial_tp_pct": "나눠 팔기 수익률(%)", "partial_tp_ratio": "나눠 팔기 비율",

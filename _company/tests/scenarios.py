@@ -1074,6 +1074,36 @@ def 직접_판_종목은_장부에서_정리_가상_모드면_알림(at, picker,
     assert not _sells_after(n0), "가상 모드에서 실전 매도를 냄"
 
 
+@case
+def 관문에_걸려도_한번_더_판단(at, picker, tmp):
+    from engine import edge, selfmodel, tradelearn as tl, store as st_
+    selfmodel._file = lambda m: tmp / f"sm_{m}.json"
+    def setup_(mode, watch_days):
+        fresh(at, picker, tmp, mode=mode, live_needs_proof=False, live_quality=False, surge_min_change_regular=50)   # 정규장 +50% 미만은 걸림
+        w = {f"US:2026-01-0{i}": {f"S{j}": {"pick_px": 1, "max": 1, "min": 1, "t": ""} for j in range(12)} for i in range(1, 1 + watch_days)}
+        st_.save(tl.FILE, {"trades": [], "watch": w, "reviews": [], "proposals": [], "guard": {}})
+        edge._dr_cache.clear()
+        MIN[0] = 60
+    # ① 가뭄 아님 + 모델 없음 → 그대로 안 삼
+    setup_("live", 1)
+    r = at.run_once()
+    assert not posted("BUY") and not at.state()["paper"]["positions"], "관문에 걸렸는데 삼"
+    assert any("정규장 급등주는" in x for x in r["results"])
+    # ② 매수 가뭄(2거래일째 0건) → 가상으로 사서 배움 · 실전 주문은 없음
+    setup_("live", 3)
+    r = at.run_once()
+    assert edge.drought("US") >= 2
+    assert not posted("BUY"), ("가뭄이어도 실전 돈은 안 씀", posted("BUY"))
+    assert at.state()["paper"]["positions"] and any("다시 판단" in x for x in r["results"]), [x for x in r["results"] if "SURG" in x][:2]
+    # ③ 자체 모델(검증 통과)이 확실히 좋다고 하면 → 관문을 넘어 그대로 (실전)
+    setup_("live", 1)
+    m = {"keys": ["change"], "mu": {"change": 10.0}, "sd": {"change": 5.0}, "w": {"change": 2.0}, "b": 1.0, "avg_win": 3.0, "avg_loss": -2.0}
+    st_.save(selfmodel._file("US"), {"usable": True, "model": m})
+    r = at.run_once()
+    assert posted("BUY"), ("자체 모델이 확실한데 관문 때문에 안 삼", [x for x in r["results"] if "SURG" in x][:2])
+    st_.save(selfmodel._file("US"), {})
+
+
 def main() -> int:
     print("🧪 매매 흐름 시나리오 시험")
     at, picker, tmp, _ = setup()
