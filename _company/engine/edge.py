@@ -166,7 +166,8 @@ def bucket_keys(f: dict, minutes=None) -> list[str]:
 def bucket_review(market: str, days: int = 60) -> str:
     since = (datetime.now(KST) - timedelta(days=days)).strftime("%Y-%m-%d")
     with tl._lock:
-        ts = [t for t in tl._load()["trades"] if t.get("closed") and tl._tm(t) == market and t.get("day", "") >= since and tl._ts(t) == "surge"]
+        ts = [t for t in tl._load()["trades"] if t.get("closed") and tl._tm(t) == market and t.get("day", "") >= since and tl._ts(t) == "surge"
+              and t.get("exit_kind") != "외부 정리"]
     ts.sort(key=lambda t: t.get("entry_time", ""))
     g: dict[str, list[float]] = {}
     for t in ts:
@@ -204,7 +205,7 @@ def calib_review(market: str, days: int = 60) -> str:
     since = (datetime.now(KST) - timedelta(days=days)).strftime("%Y-%m-%d")
     with tl._lock:
         ts = [t for t in tl._load()["trades"] if t.get("closed") and tl._tm(t) == market and t.get("day", "") >= since
-              and (t.get("features") or {}).get("p") is not None]
+              and (t.get("features") or {}).get("p") is not None and t.get("exit_kind") != "외부 정리"]
     cal = {}
     for lo, hi in CAL_BINS:
         g = [t for t in ts if lo <= float(t["features"]["p"]) < hi]

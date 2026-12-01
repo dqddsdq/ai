@@ -1034,6 +1034,46 @@ def 국장_호가_단위_수수료_세금_원화_손익(at, picker, tmp):
     U.pop(sym, None)
 
 
+@case
+def 기대_마이너스여도_가상은_배우려고_삼_실전은_안_삼(at, picker, tmp):
+    fresh(at, picker, tmp, mode="paper")
+    from engine import tradelearn as tl, store as st_
+    bad = [{"id": f"b{i}", "sym": "OLD", "day": "2026-01-01", "entry_time": f"2026-01-01 10:{i:02d}:00", "closed": True, "mode": "paper",
+            "pnl_pct": -2.0, "qty_in": 1, "entry_px": 10, "mfe": 0, "mae": -2, "exits": [{"t": "2026-01-01 11:00:00", "qty": 1, "px": 9.8, "reason": "손절"}],
+            "features": {"mkt": "US", "style": "surge", "change": 25, "ratio": 12, "pre": False, "minute": 60}} for i in range(30)]
+    st_.save(tl.FILE, {"trades": bad, "watch": {}, "reviews": [], "proposals": [], "guard": {}})
+    MIN[0] = 60
+    r = at.run_once()
+    assert at.state()["paper"]["positions"], ("기대 마이너스라고 가상도 안 삼 → 학습 멈춤", [x for x in r["results"] if "SURG" in x][:2])
+    assert any("가상 공부" in x for x in r["results"])
+    fresh(at, picker, tmp, mode="live", live_needs_proof=False)
+    st_.save(tl.FILE, {"trades": bad, "watch": {}, "reviews": [], "proposals": [], "guard": {}})
+    MIN[0] = 60
+    at.run_once()
+    assert not posted("BUY"), ("실전은 기대 마이너스면 안 사야", posted("BUY"))
+
+
+@case
+def 직접_판_종목은_장부에서_정리_가상_모드면_알림(at, picker, tmp):
+    fresh(at, picker, tmp, pick_count=1)
+    at.run_once(); fill_all(); at.run_once(exits_only=True)
+    sym = next(iter(at.state()["bot_pos"]))
+    S["hold"].pop(sym)   # 사장님이 토스 앱에서 직접 팖
+    at.run_once(exits_only=True)
+    assert sym not in at.state()["bot_pos"], "토스에 없는데 봇 장부에 남음"
+    from engine import tradelearn as tl
+    t = [x for x in tl._load()["trades"] if x["sym"] == sym][-1]
+    assert t["closed"] and t.get("exit_kind") == "외부 정리", t.get("exit_kind")
+    # 가상 모드인데 실전 보유가 남아 있으면 하루 한 번 알림 (자동으로 안 팖)
+    fresh(at, picker, tmp, pick_count=1)
+    at.run_once(); fill_all(); at.run_once(exits_only=True)
+    at.save_config({"mode": "paper"})
+    n0 = len(S["posts"]); at.run_once(exits_only=True); at.run_once(exits_only=True)
+    ev = [e for e in at.state()["events"] if "관리(손절·익절)하지 않아요" in e["text"]]
+    assert len(ev) == 1, ("가상 모드 실전 보유 알림은 하루 한 번", len(ev))
+    assert not _sells_after(n0), "가상 모드에서 실전 매도를 냄"
+
+
 def main() -> int:
     print("🧪 매매 흐름 시나리오 시험")
     at, picker, tmp, _ = setup()

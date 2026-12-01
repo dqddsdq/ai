@@ -239,7 +239,7 @@ def note_stop(sym: str, mode: str, info: dict) -> None:
         _save(d)
 
 
-EXIT_KINDS = (("시간 손절", "시간 손절"), ("급락", "급락 대응"), ("나눠", "나눠 익절"), ("안전장치", "수익 지키기"), ("AI 판단", "AI 판단"), ("🤖 AI", "AI 판단"), ("손절", "손절"), ("본전", "본전 정리"),
+EXIT_KINDS = (("외부 정리", "외부 정리"), ("시간 손절", "시간 손절"), ("급락", "급락 대응"), ("나눠", "나눠 익절"), ("안전장치", "수익 지키기"), ("AI 판단", "AI 판단"), ("🤖 AI", "AI 판단"), ("손절", "손절"), ("본전", "본전 정리"),
               ("고점 대비", "수익 지키기"), ("익절", "익절"), ("마감", "마감 정리"), ("장 끝", "마감 정리"),
               ("일 보유", "시간 초과"), ("보유 일수", "시간 초과"), ("시간 초과", "시간 초과"),
               ("20일선", "추세 이탈"), ("추세 이탈", "추세 이탈"), ("공시", "공시 악재"))
@@ -374,7 +374,8 @@ def estimate(features: dict, cfg: dict) -> dict:
     반환: {p, n, ev, avg_win, avg_loss, basis}"""
     f0 = dict(features); f0.setdefault("mkt", "US"); f0.setdefault("style", "surge")
     with _lock:   # 같은 시장·같은 종류(단타/스윙) 거래만 기준으로
-        ts = [t for t in _load()["trades"] if t["closed"] and _tm(t) == f0["mkt"] and _ts(t) == f0["style"]][-200:]
+        ts = [t for t in _load()["trades"] if t["closed"] and _tm(t) == f0["mkt"] and _ts(t) == f0["style"]
+              and t.get("exit_kind") != "외부 정리"][-200:]   # 직접 판 것(값 추정)은 학습에서 뺌
     rows = [(t, 1.0) for t in ts]
     try:   # 🧪 실전 규칙과 같은 '현재' 그림자 조합 거래만 가중치 0.5 (실전 일지에 같은 날 같은 종목이 있으면 중복이라 뺌)
         from . import shadow

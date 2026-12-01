@@ -113,6 +113,7 @@ DEFAULTS = {
     "arena_replay": True,          # 📼 AI 리그 과거 장 복습: 장 닫힌 뒤 지난 30일 후보를 그 시점 차트로 다시 판단 → 실제 결과로 채점 (공부용)
     "arena_replay_per_day": 60,    #    하루 복습 후보 수 (후보 하나에 AI 1번 · 토요일은 3배)
     "arena_replay_market": True,   #    🌐 우리가 고른 후보가 모자라면 시장 전체(거래 많은 150종목)의 과거 급등일로 채움
+    "paper_learn": True,           # 📘 가상 장부는 기대 마이너스여도 최소 금액으로 사서 계속 배움 (학습 멈춤 방지 · 실전은 그대로 건너뜀)
     "swing_auto_off": True,        # 📉 1호 스윙(가상)이 30일·30건↑ 평균 마이너스면 자동으로 쉬게
     "arena_on": True,              # 🏟️ AI 리그: 성격 다른 AI 들이 가상으로만 매매 → 매주 꼴찌 탈락·1등 변형 투입
     "arena_size": 10, "arena_ai_per_day": 0, "arena_min_trades": 20,   #    참가자 수 · 하루 AI 판단 횟수 · 탈락 판정 최소 거래
@@ -1644,6 +1645,48 @@ def _cancel_stale(minutes: float) -> None:
                 event("오류", f"취소 실패 {o.get('symbol')}: {e}")
 
 
+def _orphan_alert(s: dict, market: str, mode: str) -> None:
+    """가상·꺼짐 모드에선 실전 보유를 관리 안 함 → 봇 장부에 실전 보유가 남아 있으면 하루 한 번 알림 (자동으로 팔진 않음)"""
+    left = {k: v for k, v in (s.get("bot_pos") or {}).items() if _mkt(k) == market and float(v.get("qty") or 0) > 0}
+    if not left:
+        return
+    day = datetime.now(KST).strftime("%Y-%m-%d")
+    if (s.get("orphan_alert") or {}).get(market) == day:
+        return
+    with _lock:
+        s2 = state(); s2.setdefault("orphan_alert", {})[market] = day; _save(s2)
+    names = ", ".join(f"{k} {float(v['qty']):g}주" for k, v in list(left.items())[:8])
+    event("정지", f"⚠️ 지금 '{dict(paper='가상', off='꺼짐').get(mode, mode)}' 모드라 자동매매가 실전으로 산 주식을 관리(손절·익절)하지 않아요: {names}. "
+                 "토스 앱에서 직접 확인·정리하시거나, 실전 모드로 돌리면 다시 관리해요 (이미 팔았으면 실전 모드에서 자동으로 장부가 정리돼요)")
+
+
+def _external_close(s: dict, raw: dict, pending: set, market: str, fx: float) -> None:
+    """실전 모드: 봇 장부 종목이 토스 계좌에 없고 미체결 주문도 없으면 → 사장님이 직접 판 것으로 보고 장부·학습 기록 정리"""
+    gone = [k for k, v in (s.get("bot_pos") or {}).items() if _mkt(k) == market and k not in raw and k not in pending
+            and float(v.get("qty") or 0) > 0]
+    if not gone:
+        return
+    try:
+        qs = toss.prices(gone)
+    except toss.TossError:
+        qs = {}
+    with _lock:
+        s2 = state()
+        for k in gone:
+            bp = s2["bot_pos"].pop(k, None) or {}
+            for d_ in ("highs", "partial", "trail_mode", "hold_log", "style", "buy_day"):
+                (s2.get(d_) or {}).pop(k, None)
+            (s2.get("buy_t") or {}).pop(k, None)
+            px_ = float((qs.get(k) or {}).get("price") or bp.get("avg") or 0)
+            try:
+                tl.on_sell(k, float(bp.get("qty") or 0), px_, "외부 정리: 토스 계좌에 없음 (직접 판 것으로 봄 · 값은 지금 가격 추정)", "live", True,
+                           {**config(), "_fx_now": fx})
+            except Exception:
+                pass
+        _save(s2)
+    event("자동 조정", f"오늘 자동으로 장부 정리: {', '.join(gone)} — 토스 계좌에 없어서 직접 판 것으로 보고 봇 장부·학습 기록을 닫았어요")
+
+
 # ── 한 바퀴 ──
 def run_once(force: bool = False, exits_only: bool = False) -> dict:
     """규칙 한 번. force=True(화면의 '한 번 돌려보기')면 꺼져 있어도 신호만 계산.
@@ -1674,12 +1717,17 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
             else:
                 pos_live = {k: v for k, v in raw.items() if k in c["symbols"]}
             pending = {o.get("symbol") for o in toss.open_orders()}
+            try:   # 🧹 봇 장부엔 있는데 토스 계좌엔 없는 종목 (사장님이 토스 앱에서 직접 팖) → 장부·학습 기록 정리
+                _external_close(s, raw, pending, market, fx)
+            except Exception as e:
+                results.append(f"🧹 직접 판 종목 정리 오류: {type(e).__name__}: {e}")
             cash_local = 0.0 if exits_only else float((toss.buying_power(cur) or {}).get("cashBuyingPower") or 0)   # 매도만 볼 땐 현금 조회 생략
             # 🤝 가상으로 돌리는 AI 가 있으면 그 종목은 가상 장부에서 (같은 바퀴에 실전·가상이 섞여 돌아감)
             pos_paper = {k: {"qty": v["qty"], "avg": v["avg"]} for k, v in s["paper"]["positions"].items()}   # 가상 AI·검증 전 매수
             paper_cash = s["paper"]["cash"] / fx
         else:
             p = s["paper"]
+            _orphan_alert(s, market, mode)   # ⚠️ 가상·꺼짐 모드인데 봇이 실전으로 산 주식이 남아 있으면 하루 한 번 알림
             pos_live, pos_paper = {}, {k: {"qty": v["qty"], "avg": v["avg"]} for k, v in p["positions"].items()}
             pending, cash_local = set(), p["cash"] / fx
             paper_cash = cash_local
@@ -2185,6 +2233,11 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                         ratio_ = float(c["min_size_ratio"])
                         note_ = f"🔬 탐색 매수: 기대 {est['ev']:+.2f}% 지만 기록 {est['n']}건뿐이라 최소 금액({ratio_ * 100:.0f}%)으로 기록 쌓기"
                 size_note = " · ".join(x for x in (size_note, note_) if x)
+                if ratio_ <= 0 and not buy_live and c.get("paper_learn", True):
+                    # 📘 가상 공부 매수: 기대 마이너스라도 가상은 돈이 안 듦 → 최소 금액으로 사서 새 규칙의 결과를 계속 배움
+                    # (안 그러면 '마이너스라 안 삼 → 새 기록 없음 → 계속 마이너스' 로 학습이 멈춤 · 실전은 그대로 건너뜀)
+                    ratio_ = float(c["min_size_ratio"])
+                    size_note += " · 📘 가상 공부 매수 (기대 마이너스지만 가상이라 최소 금액으로 배움)"
                 if ratio_ <= 0:
                     event("확률 판단", f"{sym} 안 삼 — {size_note}", symbol=sym)
                     results.append(f"{sym}: 🎲 {size_note}"); continue
@@ -3057,7 +3110,7 @@ LABELS = {"live_quality": "실전은 강한 신호만", "live_quality_change": "
           "time_stop_up_pct": "시간 손절 최소 상승(%)", "stop_slip_pct": "손절 매도 지정가 여유(%)", "stop_resell_sec": "매도 재주문(초)",
           "surge_min_change_regular": "정규장 급등 최소 상승률(%)", "surge_buy_cutoff_min": "급등주 매수 마감(분)", "open_weak_skip": "초반 약세장 건너뛰기", "open_weak_min": "초반 기준(분)", "open_weak_idx_pct": "초반 지수 -%면 안 삼","regime_on": "시장 분위기 필터", "regime_half_pct": "지수 -%면 급등주 절반", "regime_stop_pct": "지수 -%면 급등주 안 삼",
           "tod_filter": "지는 시간대 피하기", "max_per_sector": "같은 업종 최대 보유", "backup_on": "매일 백업", "weekly_report": "주간 성적표",
-          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
+          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "paper_learn": "가상은 기대 마이너스여도 배우려고 삼", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
           "max_order_krw": "한 번 주문 최대(원)", "max_position_krw": "종목당 최대(원)", "max_orders_per_day": "하루 매수 횟수",
           "max_daily_loss_pct": "하루 손실 한도(예산 %)", "max_daily_loss_krw": "하루 손실 한도(원)", "stop_loss_pct": "손절(%)",
           "take_profit_pct": "남은 물량 익절(%)", "partial_tp_pct": "나눠 팔기 수익률(%)", "partial_tp_ratio": "나눠 팔기 비율",

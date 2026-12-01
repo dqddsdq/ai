@@ -73,7 +73,7 @@ def _rows(market: str, days: int = 180) -> list[dict]:
     since = (datetime.now(KST) - timedelta(days=days)).strftime("%Y-%m-%d")
     with tl._lock:
         ts = [t for t in tl._load()["trades"] if t.get("closed") and tl._tm(t) == market and tl._ts(t) == "surge"
-              and t.get("day", "") >= since and t.get("pnl_pct") is not None]
+              and t.get("day", "") >= since and t.get("pnl_pct") is not None and t.get("exit_kind") != "외부 정리"]
     ts.sort(key=lambda t: t.get("entry_time", ""))
     return [{"x": feats(t.get("features") or {}), "y": 1.0 if float(t["pnl_pct"]) > 0 else 0.0, "r": float(t["pnl_pct"])} for t in ts]
 
