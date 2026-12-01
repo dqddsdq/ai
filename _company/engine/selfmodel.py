@@ -38,9 +38,10 @@ LABELS = {"change": "오늘 상승률", "ratio": "거래량 배수", "pre": "프
           "early": "장 초반 30분", "late": "장 시작 2시간 뒤",
           "from_high": "오늘 고점 대비 위치", "range_pos": "오늘 범위 안 위치", "rb_vwap_gap": "VWAP 거리", "rb_ma5_gap": "5분선 거리",
           "rb_pullback": "눌림 폭", "rb_from_low": "바닥 대비", "rb_up_bars": "연속 상승 봉", "spread_pct": "호가 스프레드",
-          "regime_idx": "지수 오늘 등락", "vtrend_r": "거래량 추세"}
+          "regime_idx": "지수 오늘 등락", "vtrend_r": "거래량 추세", "spike_min": "거래량 폭발 뒤 경과 분", "late_entry": "늦은 진입(폭발 30분↑·+15%↑)"}
 # 🆕 사는 순간 추가 숫자 — 없으면(예전 기록·확인 못 함) 학습 평균으로 채움 → 예전 기록도 같이 씀
-EXTRA = ("from_high", "range_pos", "rb_vwap_gap", "rb_ma5_gap", "rb_pullback", "rb_from_low", "rb_up_bars", "spread_pct", "regime_idx", "vtrend_r")
+EXTRA = ("from_high", "range_pos", "rb_vwap_gap", "rb_ma5_gap", "rb_pullback", "rb_from_low", "rb_up_bars", "spread_pct", "regime_idx", "vtrend_r",
+         "spike_min")
 
 
 def _file(m: str):
@@ -66,7 +67,9 @@ def feats(f: dict, minutes=None) -> dict:
             "chg_lo": 1.0 if ch < 15 else 0.0, "chg_mid": 1.0 if 15 <= ch < 30 else 0.0, "chg_hi": 1.0 if ch >= 30 else 0.0,
             "rt_lo": 1.0 if rt < 3 else 0.0, "rt_mid": 1.0 if 3 <= rt < 10 else 0.0, "rt_hi": 1.0 if rt >= 10 else 0.0,
             "early": 1.0 if (not pre and mn < 30) else 0.0, "late": 1.0 if (not pre and mn >= 120) else 0.0,
-            **{k: (_num(f.get(k)) if isinstance(f.get(k), (int, float)) and not isinstance(f.get(k), bool) else None) for k in EXTRA}}
+            **{k: (_num(f.get(k)) if isinstance(f.get(k), (int, float)) and not isinstance(f.get(k), bool) else None) for k in EXTRA},
+            "late_entry": (None if not isinstance(f.get("spike_min"), (int, float)) else
+                           1.0 if (_num(f.get("spike_min")) >= 30 and ch >= 15) else 0.0)}
 
 
 def _rows(market: str, days: int = 180) -> list[dict]:

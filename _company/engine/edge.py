@@ -149,7 +149,7 @@ def bucket_keys(f: dict, minutes=None) -> list[str]:
     if ch is not None:
         ch = float(ch)
         out.append("상승률 " + ("~10%" if ch < 10 else "10~20%" if ch < 20 else "20~30%" if ch < 30 else "30%+"))
-    rt = f.get("ratio")
+    rt = f.get("ratio") if f.get("ratio") is not None else f.get("vol_ratio")
     if rt is not None:
         rt = float(rt)
         out.append("거래량 " + ("~3배" if rt < 3 else "3~5배" if rt < 5 else "5~10배" if rt < 10 else "10배+"))
@@ -160,6 +160,10 @@ def bucket_keys(f: dict, minutes=None) -> list[str]:
         if mn is not None:
             mn = float(mn)
             out.append("시간 " + ("장 초반 30분" if mn < 30 else "30~120분" if mn < 120 else "120분 뒤"))
+    sp = f.get("spike_min")   # ⏱️ 거래량 폭발 뒤 경과 분 (사는 순간 기록 · 예전 기록엔 없음)
+    if isinstance(sp, (int, float)) and not isinstance(sp, bool):
+        late = sp >= 30 and ch is not None and ch >= 15
+        out.append("진입 " + ("늦은 진입(폭발 30분↑·+15%↑)" if late else "폭발 ~10분" if sp < 10 else "폭발 10~30분" if sp < 30 else "폭발 30분↑"))
     return out
 
 
@@ -173,22 +177,74 @@ def bucket_review(market: str, days: int = 60) -> str:
     for t in ts:
         for k in bucket_keys(t.get("features") or {}):
             g.setdefault(k, []).append(float(t["pnl_pct"]))
-    blocked = {}
+    blocked, boost = {}, {}
+    all_avg = _avg([float(t["pnl_pct"]) for t in ts])
     for k, xs in g.items():
         h = len(xs) // 2
         if len(xs) >= BUCKET_MIN and _avg(xs) < 0 and _avg(xs[:h]) < 0 and _avg(xs[h:]) < 0:
             blocked[k] = {"n": len(xs), "avg": round(_avg(xs), 2)}
+        elif (len(xs) >= BUCKET_MIN and _avg(xs) > 0 and _avg(xs[:h]) > 0 and _avg(xs[h:]) > 0
+              and _avg(xs) >= all_avg + BOOST_EDGE):   # 📈 이기는 구간: 금액 더 (실전·가상 공통 · 한도 안에서)
+            boost[k] = {"n": len(xs), "avg": round(_avg(xs), 2), "mult": BOOST_MULT}
     with _lock:
         d = load(market)
-        old = set(d["blocked"])
+        old, old_b = set(d["blocked"]), set(d.get("boost") or {})
         d["blocked"] = blocked
+        d["boost"] = boost
         d["blocked_t"] = _now()
         store.save(_file(market), d)
     new, gone = set(blocked) - old, old - set(blocked)
-    if not new and not gone:
+    bnew, bgone = set(boost) - old_b, old_b - set(boost)
+    out = []
+    if new or gone:
+        out.append("🚧 지는 구간 차단" + (f" · 새로: {', '.join(f'{k}({blocked[k]['n']}건 {blocked[k]['avg']:+.2f}%)' for k in sorted(new))}" if new else "")
+                   + (f" · 풀림: {', '.join(sorted(gone))}" if gone else "") + " (실전만 — 가상으로는 계속 배움)")
+    if bnew or bgone:
+        out.append(f"📈 이기는 구간 금액 {BOOST_MULT:g}배" + (f" · 새로: {', '.join(f'{k}({boost[k]['n']}건 {boost[k]['avg']:+.2f}%)' for k in sorted(bnew))}" if bnew else "")
+                   + (f" · 풀림: {', '.join(sorted(bgone))}" if bgone else "") + " (종목당 한도·현금 안에서)")
+    return " / ".join(out)
+
+
+BOOST_MULT, BOOST_EDGE = 1.3, 0.5   # 이기는 구간: 전체 평균보다 +0.5%p↑ 이면 금액 1.3배
+
+
+def bucket_boost(market: str, f: dict, minutes=None) -> tuple[float, str]:
+    """사기 전: 이기는 구간이면 (배수, 이유) · 지는 구간이 하나라도 겹치면 안 키움"""
+    d = load(market)
+    keys = bucket_keys(f, minutes)
+    if any(k in (d.get("blocked") or {}) for k in keys):
+        return 1.0, ""
+    b = d.get("boost") or {}
+    hit = [k for k in keys if k in b]
+    if not hit:
+        return 1.0, ""
+    k = max(hit, key=lambda x: b[x]["avg"])
+    return float(b[k]["mult"]), f"📈 이기는 구간 '{k}' ({b[k]['n']}건 평균 {b[k]['avg']:+.2f}% · 앞뒤 모두 플러스) → 금액 {b[k]['mult']:g}배"
+
+
+# ── 손절 체결 확인 ──
+def stop_review(market: str, days: int = 30) -> str:
+    """🧯 손절이 기준보다 얼마나 더 밀려 팔리는지 (실전 손절 체결 10건↑) · 바뀐 판정만 알림 (설정은 안 바꿈)"""
+    since = (datetime.now(KST) - timedelta(days=days)).strftime("%Y-%m-%d")
+    with tl._lock:
+        ts = [t for t in tl._load()["trades"] if t.get("closed") and tl._tm(t) == market and t.get("mode") == "live"
+              and t.get("exit_kind") == "손절" and t.get("day", "") >= since and isinstance(t.get("stop_slip_pct"), (int, float))]
+    if len(ts) < 10:
         return ""
-    return ("🚧 지는 구간 차단" + (f" · 새로: {', '.join(f'{k}({blocked[k]['n']}건 {blocked[k]['avg']:+.2f}%)' for k in sorted(new))}" if new else "")
-            + (f" · 풀림: {', '.join(sorted(gone))}" if gone else "") + " (실전만 — 가상으로는 계속 배움)")
+    slips = sorted(float(t["stop_slip_pct"]) for t in ts)
+    med = slips[len(slips) // 2]
+    bad = med <= -1.0
+    with _lock:
+        d = load(market)
+        was = (d.get("stop_stat") or {}).get("bad")
+        d["stop_stat"] = {"n": len(ts), "median": round(med, 2), "bad": bad, "t": _now()}
+        store.save(_file(market), d)
+    if bad and not was:
+        return (f"🧯 손절이 기준 가격보다 중앙값 {med:+.2f}% 더 밀려 팔리고 있어요 ({len(ts)}건) — 급등주라 호가가 얇아서예요. "
+                "손절 기준을 조금 좁히거나 거래량 많은 종목 위주로 하는 걸 검토해 보세요")
+    if was and not bad:
+        return f"🧯 손절 미끄러짐이 줄었어요 (중앙값 {med:+.2f}% · {len(ts)}건)"
+    return ""
 
 
 def bucket_block(market: str, f: dict, minutes=None) -> str:
@@ -282,7 +338,7 @@ def drought_review(market: str) -> str:
 def review(market: str) -> list[str]:
     """매일 복기 때: 세 가지 다시 계산 → 바뀐 것만 알림 문구"""
     out = []
-    for fn in (drought_review, veto_review, bucket_review, calib_review, tl.core_check):
+    for fn in (drought_review, veto_review, bucket_review, calib_review, stop_review, tl.core_check):
         try:
             m = fn(market)
             if m:
@@ -305,6 +361,11 @@ def text(market: str) -> str:
         parts.append(f"🤖 AI 반대 검증: 채점 {len(d['veto_done'])}건 · 지켜보는 중 {len(d['veto_open'])}건 (20건부터 판정)")
     if d.get("blocked"):
         parts.append("🚧 실전 차단 구간: " + ", ".join(f"{k}({v['n']}건 {v['avg']:+.2f}%)" for k, v in d["blocked"].items()))
+    if d.get("boost"):
+        parts.append("📈 금액 더 싣는 구간: " + ", ".join(f"{k}({v['n']}건 {v['avg']:+.2f}%)" for k, v in d["boost"].items()))
+    st_ = d.get("stop_stat") or {}
+    if st_:
+        parts.append(f"🧯 손절 체결: 기준보다 중앙값 {st_['median']:+.2f}% ({st_['n']}건)" + (" ⚠️" if st_.get("bad") else ""))
     cal = d.get("calib") or {}
     if cal:
         parts.append("🎲 승률 보정: " + ", ".join(f"추정 {v['pred'] * 100:.0f}%→실제 {v['real'] * 100:.0f}%" for v in cal.values()))

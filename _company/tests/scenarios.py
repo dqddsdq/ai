@@ -1127,6 +1127,38 @@ def 빠른_익절_조합은_작게_먹고_다시_삼(at, picker, tmp):
     assert sym in v["pos"], "이익 보고 판 종목을 다시 안 삼"
 
 
+@case
+def 늦은_진입_구간_이기는_구간_확신_집중(at, picker, tmp):
+    from engine import arena, edge, selfmodel, store as st_
+    selfmodel._file = lambda m: tmp / f"sm_{m}.json"
+    o_spk = arena.spike_minutes
+    arena.spike_minutes = lambda sym, now=None: 45.0   # 거래량 폭발 45분 뒤 (+25%·+22% 이미 오름 → 늦은 진입)
+    try:
+        # ① 기준: 아무 표시 없음
+        fresh(at, picker, tmp, live_needs_proof=False, live_quality=False, pick_count=2, prob_sizing=False)
+        MIN[0] = 60; at.run_once()
+        base_q = {b["symbol"]: int(float(b["quantity"])) for p, b in S["posts"] if p == "/api/v1/orders" and b.get("side") == "BUY"}
+        assert base_q, "기준 매수가 안 나감"
+        rec = [o for o in at.state()["orders"] if o.get("side") == "BUY"][-1]
+        assert (rec.get("features") or {}).get("spike_min") == 45.0, ("폭발 뒤 경과 분이 학습 기록에 안 남음", rec.get("features"))
+        # ② 늦은 진입 구간이 '지는 구간'이면 실전 대신 가상
+        fresh(at, picker, tmp, live_needs_proof=False, live_quality=False, pick_count=2, prob_sizing=False)
+        d = edge.load("US"); d["blocked"] = {"진입 늦은 진입(폭발 30분↑·+15%↑)": {"n": 25, "avg": -1.2}}; st_.save(edge._file("US"), d)
+        MIN[0] = 60; r = at.run_once()
+        assert not posted("BUY") and at.state()["paper"]["positions"], ("늦은 진입 차단 구간인데 실전 매수", [x for x in r["results"] if "SURG" in x][:1])
+        # ③ 이기는 구간이면 금액 1.3배 (한도 안에서)
+        fresh(at, picker, tmp, live_needs_proof=False, live_quality=False, pick_count=2, prob_sizing=False, max_position_krw=0)
+        d = edge.load("US"); d["blocked"] = {}; d["boost"] = {"거래량 10배+": {"n": 30, "avg": 1.5, "mult": 1.3}}; st_.save(edge._file("US"), d)
+        MIN[0] = 60; at.run_once()
+        q2 = {b["symbol"]: int(float(b["quantity"])) for p, b in S["posts"] if p == "/api/v1/orders" and b.get("side") == "BUY"}
+        assert any(q2.get(k, 0) > v for k, v in base_q.items()), ("이기는 구간인데 금액이 안 늘어남", base_q, q2)
+        spent = sum(float(b["price"]) * float(b["quantity"]) for p, b in S["posts"] if p == "/api/v1/orders" and b.get("side") == "BUY")
+        assert spent <= float(S["usd"]) + 1e-6, ("현금보다 많이 삼", spent)
+        d["boost"] = {}; st_.save(edge._file("US"), d)
+    finally:
+        arena.spike_minutes = o_spk
+
+
 def main() -> int:
     print("🧪 매매 흐름 시나리오 시험")
     at, picker, tmp, _ = setup()

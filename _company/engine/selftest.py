@@ -705,6 +705,32 @@ def 매수_지정가_여유_자동_조절과_두번째_백업():
 
 
 @case
+def 이기는_구간_지는_구간_손절_체결_점검():
+    from . import edge
+    from . import tradelearn as tl
+    with tempfile.TemporaryDirectory() as d:
+        o = (edge._file, tl._load)
+        edge._file = lambda m: Path(d) / f"e_{m}.json"
+        try:
+            def mk(i, ch, sp, r, kind="익절", slip=None):
+                t = {"closed": True, "day": "2099-01-01", "entry_time": f"2099-01-01 {i:05d}", "pnl_pct": r, "mode": "live", "exit_kind": kind,
+                     "features": {"mkt": "US", "style": "surge", "change": ch, "ratio": 4, "minute": 40, "spike_min": sp}}
+                if slip is not None:
+                    t["stop_slip_pct"] = slip
+                return t
+            ts = ([mk(i, 12, 5, 1.2) for i in range(25)] + [mk(100 + i, 25, 45, -1.5, "손절", -1.6) for i in range(25)])
+            tl._load = lambda: {"trades": ts}
+            msg = edge.bucket_review("US")
+            assert edge.bucket_block("US", {"change": 25, "ratio": 4, "minute": 40, "spike_min": 45}), msg
+            assert edge.bucket_boost("US", {"change": 12, "ratio": 4, "minute": 40, "spike_min": 5})[0] == edge.BOOST_MULT, msg
+            assert edge.bucket_boost("US", {"change": 25, "ratio": 4, "minute": 40, "spike_min": 45})[0] == 1.0, "지는 구간과 겹치면 안 키워야"
+            assert "밀려" in edge.stop_review("US"), "손절 미끄러짐 -1.6% 를 못 잡음"
+            assert "진입 늦은 진입(폭발 30분↑·+15%↑)" in edge.bucket_keys({"change": 20, "spike_min": 40})
+        finally:
+            edge._file, tl._load = o
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

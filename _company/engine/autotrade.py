@@ -2238,6 +2238,27 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 except Exception:
                     rb_txt = ""
                 reason = f"{reason} · 🔄 반등 확인" + (f"({rb_txt})" if rb_txt else "")
+            if style == "surge":   # ⏱️ 거래량 폭발 뒤 경과 분 (늦은 진입 판단·학습용 · 1분봉 보관분 재사용)
+                try:
+                    spk_ = arena.spike_minutes(sym)
+                except Exception:
+                    spk_ = None
+                if spk_ is not None:
+                    chase_m["spike_min"] = spk_
+                    if buy_live and not arena_pick:   # 🚧 진입 시점 구간까지 넣어서 지는 구간 다시 확인 (폭발 뒤 늦은 진입 등)
+                        try:
+                            blk2_ = edge.bucket_block(market, {**((cands.get(sym) or {}).get("features") or {}), "spike_min": spk_}, minutes)
+                        except Exception:
+                            blk2_ = ""
+                        if blk2_:
+                            buy_live, proof_note = False, " · ".join(x for x in (proof_note, blk2_) if x)
+            mp_ = None   # 🧠 자체 모델 예측 (확신 집중용 · 모델을 못 쓰면 None)
+            if style == "surge":
+                try:
+                    mp_ = selfmodel.predict(market, {**((cands.get(sym) or {}).get("features") or {}), **chase_m,
+                                                     "spread_pct": cands[sym].get("spread_pct")}, minutes)
+                except Exception:
+                    mp_ = None
             caps = arena_caps if arena_pick else lane_caps[style]
             buy_px = price * (1 + c["limit_slip_pct"] / 100) if style == "surge" else price
             est, size_note = cands[sym]["est"], ""
@@ -2251,11 +2272,13 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 tl.flag_watch(wday, sym, news="악재")
                 results.append(f"{sym}: {msg} → 안 삼"); continue
             cap_pos, cap_ord = caps["position"], caps["order"]
-            if focus_ok(est, c) and caps["total"] * c["focus_max_pct"] / 100 > cap_pos:   # 🎯 확신할 때만 몰아넣기 ('종목당 최대'는 그대로 지킴)
+            model_sure = bool(mp_ and mp_["p"] >= 0.65 and mp_["ev"] >= 1.0)   # 🧠 검증 통과한 자체 모델이 확실하다고 볼 때
+            if (focus_ok(est, c) or model_sure) and caps["total"] * c["focus_max_pct"] / 100 > cap_pos:   # 🎯 확신할 때만 몰아넣기 ('종목당 최대'는 그대로 지킴)
                 cap_pos = _cap(caps["total"] * c["focus_max_pct"] / 100, c["max_position_krw"])
                 cap_ord = _cap(cap_pos, c["max_order_krw"])
                 if cap_pos > caps["position"]:
-                    size_note = f"🎯 확신 집중: 비슷한 거래 {est['n']}건 기대 {est['ev']:+.2f}% → 한도 {cap_pos:,.0f}원"
+                    size_note = (f"🎯 확신 집중: 비슷한 거래 {est['n']}건 기대 {est['ev']:+.2f}% → 한도 {cap_pos:,.0f}원" if focus_ok(est, c) else
+                                 f"🎯 확신 집중: 자체 모델 승률 {mp_['p'] * 100:.0f}% · 기대 {mp_['ev']:+.2f}% → 한도 {cap_pos:,.0f}원")
             budget = min(max(caps["order"], cap_ord), cap_pos - held["qty"] * price * f, caps["total"] - (invested_arena if arena_pick else invested_by[style]),
                          (cash_local if buy_live else paper_cash) * fx)
             if nw and nw.get("ok") and not nw["items"] and c["news_unknown_ratio"] < 1:   # 이유 모르는 급등 → 비중 축소
@@ -2269,6 +2292,20 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
             if gate_mult < 1:
                 budget *= gate_mult
                 size_note = " · ".join(x for x in (size_note, gate_why) if x)
+            if style == "surge" and gate_mult >= 1:   # 📈 이기는 구간(20건↑ · 앞뒤 모두 플러스 · 평균보다 확실히 나음)이면 금액 더 (최대 1.3배 · 한도 안에서)
+                try:
+                    bm_, bwhy_ = edge.bucket_boost(market, {**((cands.get(sym) or {}).get("features") or {}), **chase_m}, minutes)
+                except Exception:
+                    bm_, bwhy_ = 1.0, ""
+                if bm_ > 1:   # 종목당 한도를 이 배수만큼 넓힘 · '종목당 최대 금액' 설정·총 한도·현금은 그대로 지킴
+                    pos_cap_ = _cap(cap_pos * bm_, c["max_position_krw"])
+                    room_ = min(_cap(pos_cap_, c["max_order_krw"]), max(0.0, pos_cap_ - held["qty"] * price * f),
+                                (cash_local if buy_live else paper_cash) * fx,
+                                max(0.0, caps["total"] - (invested_arena if arena_pick else invested_by[style])))
+                    nb_ = min(budget * bm_, room_)
+                    if nb_ > budget:
+                        budget = nb_
+                        size_note = " · ".join(x for x in (size_note, bwhy_) if x)
             full_budget = budget
             if c["prob_sizing"]:   # 🎲 비슷한 조건의 지난 거래로 승률 추정 → 금액 조절
                 ratio_, note_ = tl.size_ratio(est, c)
