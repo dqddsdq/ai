@@ -1104,6 +1104,29 @@ def 관문에_걸려도_한번_더_판단(at, picker, tmp):
     st_.save(selfmodel._file("US"), {})
 
 
+@case
+def 빠른_익절_조합은_작게_먹고_다시_삼(at, picker, tmp):
+    fresh(at, picker, tmp, mode="paper", shadow_on=True)
+    from engine import shadow
+    n = shadow.add_quick_tp(at.config(), "US")
+    assert n == len(shadow.QUICK_TP) * len(shadow.QUICK_SL), n
+    assert shadow.add_quick_tp(at.config(), "US") == 0, "두 번 넣음"
+    MIN[0] = 60
+    at.run_once()   # 후보 매수
+    v = next(x for x in shadow._load("US")["variants"] if x["name"] == "빠른익절2%·손절2%")
+    assert v["params"]["partial_tp_pct"] == 0 and v["params"]["take_profit_pct"] == 2
+    held = list(v["pos"])
+    assert held, ("빠른 익절 조합이 안 삼", v.get("pos"))
+    sym = held[0]
+    S["mult"][sym] = 1.03; at.run_once()   # +3% → 익절
+    v = next(x for x in shadow._load("US")["variants"] if x["name"] == "빠른익절2%·손절2%")
+    fin = [t for t in shadow._fin(v) if t.get("sym") == sym]
+    assert fin and shadow._ret(fin[-1]) > 0, ("+2% 넘었는데 안 팜", fin[-1:] if fin else v.get("pos"))
+    at.run_once()   # 아직 급등 후보 → 다시 삼
+    v = next(x for x in shadow._load("US")["variants"] if x["name"] == "빠른익절2%·손절2%")
+    assert sym in v["pos"], "이익 보고 판 종목을 다시 안 삼"
+
+
 def main() -> int:
     print("🧪 매매 흐름 시나리오 시험")
     at, picker, tmp, _ = setup()

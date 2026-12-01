@@ -36,7 +36,7 @@ VIRTUAL = 1_000_000
 TUNE_KEYS = ["stop_loss_pct", "partial_tp_pct", "take_profit_pct", "trail_pct", "trail_wide_after_pct", "trail_wide_pct",
              "surge_min_change_pct", "surge_max_change_pct", "surge_volume_ratio", "pre_volume_ratio", "swing_stop_pct",
              "swing_trail_pct", "news_unknown_ratio", "swing_trail_vol", "time_stop_min", "surge_min_change_regular", "surge_buy_cutoff_min"]
-GRID = {"stop_loss_pct": [2, 2.5, 3, 4, 5], "partial_tp_pct": [0, 3, 4, 5, 6, 8], "take_profit_pct": [6, 8, 10, 15, 20],
+GRID = {"stop_loss_pct": [2, 2.5, 3, 4, 5], "partial_tp_pct": [0, 2, 3, 4, 5, 6, 8], "take_profit_pct": [1.5, 2, 3, 4, 6, 8, 10, 15, 20],
         "trail_pct": [3, 4, 5, 6], "trail_wide_after_pct": [8, 10, 15], "trail_wide_pct": [5, 6, 8],
         "surge_min_change_pct": [5, 7, 10, 15], "surge_max_change_pct": [15, 20, 25, 30, 40], "surge_volume_ratio": [2, 3, 5, 8],
         "pre_volume_ratio": [0.1, 0.2, 0.4], "swing_stop_pct": [4, 6, 8], "swing_trail_pct": [5, 8, 12],
@@ -1222,6 +1222,37 @@ def prune(c: dict, market: str) -> str:
             return ""
         _save(market, d)
     return (f"하위 {len(drop)}개 정리 ({', '.join(v['name'] for v in drop)})" if drop else "") + (f" · 새 조합 {added}개 추가" if added else "")
+
+
+QUICK_TP = (1.0, 1.5, 2.0, 2.5, 3.0, 4.0)   # ⚡ 빠른 익절 폭 — 엔진이 알아서 고르게 여러 개를 같이 시험
+QUICK_SL = (2.0, 3.0)
+
+
+def add_quick_tp(c: dict, market: str) -> int:
+    """⚡ 빠른 익절·다시 사기 조합 (한 번만 넣음): 나눠 팔기 없이 +1~4% 에서 전부 팔고, 여전히 급등 후보면 다음 바퀴에 다시 삼
+    (그림자는 이익 보고 판 종목의 재진입을 막지 않음 — 손해 본 종목만 그날 금지) → 성적이 확실히 나으면 자동 교체 장치가 실전 규칙으로"""
+    ensure(c, market)
+    base = base_params(c)
+    with _lock:
+        d = _load(market)
+        if d.get("quick_tp_added"):
+            return 0
+        have = {_phash(v["params"], c) for v in d["variants"]} | set(d["retired"])
+        new = []
+        for tp in QUICK_TP:
+            for sl in QUICK_SL:
+                p = _clean({**base, "partial_tp_pct": 0, "take_profit_pct": tp, "stop_loss_pct": sl,
+                            "trail_pct": tp + 2, "trail_wide_after_pct": 100}, c)   # 익절이 먼저 (고점 대비 하락은 사실상 끔)
+                if p and _phash(p, c) not in have:
+                    d["seq"] += 1
+                    new.append(_new_variant(f"빠른익절{tp:g}%·손절{sl:g}%", p, "⚡ 작게 먹고 다시 사기 (익절 폭은 성적으로 고름)"))
+                    have.add(_phash(p, c))
+        d["quick_tp_added"] = datetime.now(KST).strftime("%Y-%m-%d")
+        if new:
+            d["variants"] += new
+            _shrink(d, max(_cap_n(c), len(new) + 1), keep=new)
+        _save(market, d)
+        return len(new)
 
 
 def add_seeds(c: dict, market: str, seeds: list[dict]) -> int:

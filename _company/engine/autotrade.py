@@ -1867,11 +1867,13 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
             if not picker.base_ready(market):
                 prepare_now()
                 results.append("🔎 급등주 기준값 준비 중 (처음엔 몇 분~10여 분)")
-            elif minutes is not None and first + 5 <= minutes <= 360 and slots:
-                scan_cfg = {**c, "max_order_krw": caps["order"], "usd_krw": fx}
-                r = picker.surge_scan(scan_cfg, log=_log_fn, exclude=set(pos) | set(c["exclude"]))
+            elif minutes is not None and first + 5 <= minutes <= 360 and (slots or c.get("shadow_on") or c.get("arena_on")):
+                # 🔎 실전 자리가 다 차도 찾기는 계속 (그림자·AI 리그는 따로 사고팔며 배움 · 보유 종목도 후보로 넘겨 '이익 보고 판 뒤 다시 사기' 를 시험)
+                # 실전 엔진은 '이미 N종목 보유' 관문과 보유 종목은 매도 신호만 보는 규칙으로 그대로 안 넘침
+                scan_cfg = {**c, "max_order_krw": caps["order"], "usd_krw": fx, "pick_count": int(c["pick_count"]) + len(pos)}
+                r = picker.surge_scan(scan_cfg, log=_log_fn, exclude=set(c["exclude"]))
                 # 초반 돌파 감지 추가
-                br = picker.early_breakout_scan(scan_cfg, log=_log_fn, exclude=set(pos) | set(c["exclude"]))
+                br = picker.early_breakout_scan(scan_cfg, log=_log_fn, exclude=set(c["exclude"]))
                 with _lock:
                     s2 = state(); s2["picks"] = r; s2["breakout"] = br; _save(s2)
                 # 기존 급등주 후보
@@ -2694,6 +2696,13 @@ def _review_job(day: str, c: dict, mode_key: str) -> None:
         lane_auto(c["market"])
     except Exception as e:
         event("오류", f"AI 자동 조정 실패: {type(e).__name__}: {e}")
+    try:   # ⚡ 빠른 익절·다시 사기 조합을 그림자 매매에 (한 번만 · 익절 폭은 성적으로 고름)
+        if config().get("shadow_on"):
+            n_q = shadow.add_quick_tp(config(), c["market"])
+            if n_q:
+                event("판단 점검", f"⚡ 빠른 익절(+1~4%)·다시 사기 조합 {n_q}개를 그림자 매매에 넣었어요 — 확실히 나은 폭이 나오면 자동으로 실전 규칙이 돼요")
+    except Exception as e:
+        event("오류", f"빠른 익절 조합 추가 실패: {type(e).__name__}: {e}")
     try:   # 🧠 자체 모델 다시 학습 (처음 보는 거래로 시험해서 통과해야 씀)
         m_s = selfmodel.train(c["market"])
         if m_s:
