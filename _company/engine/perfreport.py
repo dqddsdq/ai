@@ -141,6 +141,24 @@ def _clean(rep: dict) -> dict:
     return walk(rep)
 
 
+def write_coin() -> str:
+    """🪙 코인 가상 매매 요약 (% 만) → reports/perf_COIN.json"""
+    from . import coin
+    ov = coin.overview()
+    d = coin.load()
+    rep = {"market": "COIN", "generated": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "paper_only": True,
+           "strats": [{k: r.get(k) for k in ("id", "name", "rule", "n", "avg", "win", "front", "back", "sum", "edge", "held")} for r in ov["rows"]]}
+    by_why: dict = {}
+    for v in d["strats"].values():
+        for t in v["trades"][-300:]:
+            by_why.setdefault(t.get("why", "?"), []).append(float(t["ret"]))
+    rep["by_exit"] = {k: {"n": len(x), "avg": _avg(x)} for k, x in by_why.items()}
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    f = REPORT_DIR / "perf_COIN.json"
+    f.write_text(json.dumps(_clean(rep), ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    return str(f)
+
+
 def write(market: str) -> str:
     rep = _clean(build(market))
     REPORT_DIR.mkdir(parents=True, exist_ok=True)

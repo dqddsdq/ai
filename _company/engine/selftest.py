@@ -796,6 +796,41 @@ def 기대_수익_vs_실제_보정은_보정전_값으로():
 
 
 @case
+def 코인은_가상만_불리하게_체결():
+    import random as _r
+    import time
+    import re as _re
+    from . import coin
+    src = Path(coin.__file__).read_text(encoding="utf-8")
+    code = "\n".join(x for x in src.splitlines() if not x.strip().startswith("#") and '"""' not in x)
+    assert not _re.search(r"/v2\.1/order|/order\b|cancel|withdraw|private|toss\.|place_", code), "코인 모듈에 주문·출금·개인 API 가 있음"
+    assert "urlopen" in code and "method=" not in code, "공개 시세 조회(GET)만 해야 함"
+    with tempfile.TemporaryDirectory() as d:
+        o = (coin._file, coin.tickers, coin.candles)
+        coin._file = lambda: Path(d) / "coin.json"
+        tk = {"aaa": {"last": 100.0, "first": 90.0, "high": 101, "low": 89, "value": 1e9, "ask": 100.2, "bid": 99.8}}
+        coin.tickers = lambda: tk
+        bars = [{"t": i, "c": 95.0 + i * 0.05 + (max(0, i - 54) * 0.4), "h": 95.3 + i * 0.05 + (max(0, i - 54) * 0.4), "l": 94.9 + i * 0.05,
+                 "v": 10.0 if i < 55 else 80.0} for i in range(60)]   # 마지막 5분 +2% 안팎 · 거래량 8배
+        coin.candles = lambda c_, n=60: bars
+        coin._cache.update(scan_t=0.0)
+        try:
+            cfg = {"coin_fee_pct": 0.2, "coin_min_value": 3e8}
+            coin.step(cfg, rnd=_r.Random(3))
+            v = coin.load()["strats"]["M3"]
+            assert "aaa" in v["pos"], ("짧게 치고 빠지기 조건인데 안 삼", coin._cache["feats"])
+            assert v["pos"]["aaa"]["px"] > 100.2, "매수는 매도 1호가보다 비싸게(수수료·미끄러짐) 쳐야 함"
+            tk["aaa"].update(bid=97.5, ask=97.7, last=97.6)   # -2.5% → 손절
+            coin._cache.update(scan_t=time.time())
+            coin.step(cfg)
+            v = coin.load()["strats"]["M3"]
+            assert not v["pos"] and v["trades"][-1]["why"] == "손절" and v["trades"][-1]["ret"] < -2.5, v["trades"][-1:]
+            assert v["cool"].get("aaa", 0) > time.time(), "손해 본 코인 30분 재진입 금지"
+        finally:
+            coin._file, coin.tickers, coin.candles = o
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

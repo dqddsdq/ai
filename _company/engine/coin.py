@@ -1,0 +1,266 @@
+"""🪙 코인 가상 매매 (코인원 공개 시세 · 키 필요 없음 · 주문 코드 없음 — 실제 돈은 절대 안 씀).
+
+- 시세: 코인원 공개 API (모든 원화 코인 한 번에 + 후보만 1분봉) · 24시간
+- 전략 8개를 동시에 가상으로: 모멘텀 4 · 눌림 2 · 대형 코인 추세 1 · 🎲 무작위 대조군 1 — 각자 가상 100만 원 (돈 단위는 화면에 안 씀, % 로만 비교)
+- 체결은 불리하게: 사기 = 그 순간 매도 1호가 + 0.05% · 팔기 = 매수 1호가 − 0.05% · 수수료 양쪽 coin_fee_pct
+  (코인원은 거래가 얇은 코인이 많아서 '현재가'로 계산하면 실제보다 좋게 나옴)
+- 거르기: 하루 거래대금 coin_min_value 원↑ · 스테이블코인 제외 · 호가 차이 0.5%↑ 제외 · 손해 본 코인은 30분 재진입 금지
+- 기록: _cache/coin_state.json · 성적은 % 로만 (perfreport 가 GitHub 요약에 넣음)
+- 나중에 실전: 사장님이 코인원에서 '출금 권한 없는' 키를 만들어 .env 에 넣고, 화면에서 직접 켜야 함 (지금은 그 기능 자체가 없음)
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import statistics as st
+import threading
+import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+from . import store
+from .agents import COMPANY_DIR
+
+KST = timezone(timedelta(hours=9))
+API = "https://api.coinone.co.kr/public/v2"
+STABLE = {"usdt", "usdc", "dai", "tusd", "busd", "krwx", "usde", "fdusd", "pyusd"}
+BOOK = 1_000_000.0
+MAX_POS = 3
+SLIP = 0.05          # % 한쪽 (호가 위에 더)
+LOSS_COOLDOWN = 30 * 60
+SCAN_EVERY = 60      # 초 · 1분봉 후보 확인 간격
+SCAN_TOP = 25        # 오늘 많이 오른 순 이만큼만 1분봉 받음
+_lock = threading.Lock()
+_thread = None
+_cache: dict = {"t": 0.0, "tickers": {}, "scan_t": 0.0, "feats": {}}
+
+# 전략: 진입 조건 + 매도 규칙 (익절 tp · 손절 sl · 수익 지키기 trail(최고 수익이 trail 이상 난 뒤 고점 대비 −trail) · 최대 보유 hold 분 ·
+#       시간 손절: time_min 분 안에 +0.5% 못 가면 정리)
+STRATS = [
+    {"id": "M1", "name": "모멘텀 기본", "ret5": 1.5, "vol": 3, "tp": 3.0, "sl": 2.0, "trail": 1.5, "hold": 60, "time_min": 20},
+    {"id": "M2", "name": "모멘텀 강하게", "ret5": 2.0, "vol": 4, "tp": 5.0, "sl": 3.0, "trail": 2.0, "hold": 90, "time_min": 30},
+    {"id": "M3", "name": "짧게 치고 빠지기", "ret5": 1.0, "vol": 2, "tp": 2.0, "sl": 1.5, "trail": 1.0, "hold": 20, "time_min": 10},
+    {"id": "M4", "name": "큰 폭발만", "ret5": 3.0, "vol": 5, "tp": 8.0, "sl": 4.0, "trail": 3.0, "hold": 180, "time_min": 45},
+    {"id": "P1", "name": "눌림 반등", "day": 8, "pull": (-4.0, -1.5), "ret5": 0.3, "tp": 3.0, "sl": 2.0, "trail": 1.5, "hold": 60, "time_min": 30},
+    {"id": "P2", "name": "큰 상승 뒤 눌림", "day": 15, "pull": (-6.0, -2.0), "ret5": 0.5, "tp": 5.0, "sl": 3.0, "trail": 2.0, "hold": 120, "time_min": 45},
+    {"id": "B1", "name": "대형 코인 추세", "majors": ["btc", "eth", "xrp", "sol"], "ret30": 1.0, "tp": 2.0, "sl": 1.5, "trail": 1.0, "hold": 120, "time_min": 60},
+    {"id": "R0", "name": "🎲 무작위 대조군", "rand": 0.15, "tp": 3.0, "sl": 2.0, "trail": 1.5, "hold": 60, "time_min": 20},
+]
+
+
+def _file():
+    return COMPANY_DIR / "_cache" / "coin_state.json"
+
+
+def _now() -> str:
+    return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _get(path: str, timeout: int = 10) -> dict:
+    req = urllib.request.Request(API + path, headers={"Accept": "application/json", "User-Agent": "auto-trader/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        d = json.loads(r.read().decode("utf-8"))
+    if d.get("result") != "success":
+        raise RuntimeError(f"코인원 응답 오류 {d.get('error_code')}")
+    return d
+
+
+def tickers() -> dict:
+    """{코인: {last, first, high, low, value(하루 거래대금 원), ask, bid}} · 10초 보관"""
+    if time.time() - _cache["t"] < 10 and _cache["tickers"]:
+        return _cache["tickers"]
+    out = {}
+    for x in _get("/ticker_new/KRW").get("tickers") or []:
+        try:
+            ask = float((x.get("best_asks") or [{}])[0].get("price") or 0)
+            bid = float((x.get("best_bids") or [{}])[0].get("price") or 0)
+            out[x["target_currency"]] = {"last": float(x["last"]), "first": float(x["first"] or 0), "high": float(x["high"] or 0),
+                                         "low": float(x["low"] or 0), "value": float(x["quote_volume"] or 0), "ask": ask, "bid": bid}
+        except (KeyError, ValueError, TypeError, IndexError):
+            continue
+    _cache.update(t=time.time(), tickers=out)
+    return out
+
+
+def candles(coin: str, n: int = 60) -> list[dict]:
+    """1분봉 (오래된 것 → 최신)"""
+    cs = _get(f"/chart/KRW/{coin.upper()}?interval=1m&size={n}").get("chart") or []
+    return sorted(({"t": int(c["timestamp"]), "c": float(c["close"]), "h": float(c["high"]), "l": float(c["low"]),
+                    "v": float(c.get("quote_volume") or 0)} for c in cs), key=lambda c: c["t"])
+
+
+def features(coin: str, tk: dict, bars: list[dict]) -> dict | None:
+    if len(bars) < 40 or not tk.get("last"):
+        return None
+    last = bars[-1]["c"]
+    v5 = sum(b["v"] for b in bars[-5:])
+    base = sum(b["v"] for b in bars[-60:-5]) / max(1, len(bars[-60:-5])) * 5
+    hi60 = max(b["h"] for b in bars[-60:])
+    return {"coin": coin, "day": round((tk["last"] / tk["first"] - 1) * 100, 2) if tk["first"] else 0.0,
+            "ret5": round((last / bars[-6]["c"] - 1) * 100, 2), "ret30": round((last / bars[-31]["c"] - 1) * 100, 2),
+            "vol": round(v5 / base, 2) if base else 0.0, "from_high": round((last / hi60 - 1) * 100, 2),
+            "spread": round((tk["ask"] / tk["bid"] - 1) * 100, 3) if tk.get("bid") else 9.9,
+            "value_eok": round(tk["value"] / 1e8, 1), "hour": datetime.now(KST).hour}
+
+
+def _wants(s: dict, f: dict, rnd: random.Random) -> bool:
+    if s.get("rand") is not None:
+        return rnd.random() < s["rand"]
+    if s.get("majors"):
+        return f["coin"] in s["majors"] and f["ret30"] >= s["ret30"]
+    if s.get("pull"):
+        lo, hi = s["pull"]
+        return f["day"] >= s["day"] and lo <= f["from_high"] <= hi and f["ret5"] >= s["ret5"]
+    return f["ret5"] >= s["ret5"] and f["vol"] >= s["vol"]
+
+
+def load() -> dict:
+    d = store.load(_file(), lambda: {})
+    d.setdefault("strats", {})
+    for s in STRATS:
+        v = d["strats"].setdefault(s["id"], {})
+        v.setdefault("pos", {}); v.setdefault("trades", []); v.setdefault("cash", BOOK); v.setdefault("cool", {})
+    d.setdefault("t", "")
+    return d
+
+
+def _fee(c: dict) -> float:
+    return float(c.get("coin_fee_pct", 0.2)) / 100
+
+
+def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
+    """한 바퀴: 보유 정리(매 바퀴) + 새 후보 (SCAN_EVERY 초마다)"""
+    rnd = rnd or random.Random()
+    out = []
+    tk = tickers()
+    now = time.time()
+    fee = _fee(c)
+    with _lock:
+        d = load()
+        for s in STRATS:
+            v = d["strats"][s["id"]]
+            for coin, p in list(v["pos"].items()):
+                t = tk.get(coin)
+                if not t or not t.get("bid"):
+                    continue
+                bid = t["bid"] * (1 - SLIP / 100)
+                r = (bid / p["px"] - 1) * 100
+                p["hi"] = max(float(p.get("hi") or p["px"]), bid)
+                peak = (p["hi"] / p["px"] - 1) * 100
+                drop = (bid / p["hi"] - 1) * 100
+                mins = (now - p["t"]) / 60
+                why = ("익절" if r >= s["tp"] else "손절" if r <= -s["sl"] else
+                       "수익 지키기" if peak >= s["trail"] and drop <= -s["trail"] else
+                       "시간 손절" if mins >= s["time_min"] and peak < 0.5 else "최대 보유" if mins >= s["hold"] else "")
+                if why:
+                    gross = p["qty"] * bid * (1 - fee)
+                    ret = (gross / p["cost"] - 1) * 100
+                    v["cash"] += gross
+                    v["trades"].append({"coin": coin, "in": p["at"], "out": _now(), "ret": round(ret, 3), "why": why, "mins": round(mins),
+                                        "f": p.get("f", {})})
+                    v["trades"] = v["trades"][-500:]
+                    if ret < 0:
+                        v["cool"][coin] = now + LOSS_COOLDOWN
+                    del v["pos"][coin]
+                    out.append(f"🪙 {s['name']} {coin.upper()} {why} {ret:+.2f}%")
+        d["t"] = _now()
+        store.save(_file(), d)
+    if now - _cache["scan_t"] < SCAN_EVERY:
+        return out
+    _cache["scan_t"] = now
+    minv = float(c.get("coin_min_value", 3e8))
+    pool = [(k, t) for k, t in tk.items() if k not in STABLE and t["value"] >= minv and t.get("bid") and t.get("ask")
+            and (t["ask"] / t["bid"] - 1) * 100 <= 0.5]
+    pool.sort(key=lambda kt: -((kt[1]["last"] / kt[1]["first"] - 1) if kt[1]["first"] else 0))
+    majors = {"btc", "eth", "xrp", "sol"}
+    picks = [k for k, _ in pool[:SCAN_TOP]] + [k for k, _ in pool if k in majors]
+    feats = {}
+    for coin in dict.fromkeys(picks):
+        try:
+            f = features(coin, tk[coin], candles(coin, 60))
+        except Exception:
+            f = None
+        if f:
+            feats[coin] = f
+        time.sleep(0.05)
+    _cache["feats"] = feats
+    with _lock:
+        d = load()
+        for s in STRATS:
+            v = d["strats"][s["id"]]
+            per = BOOK / MAX_POS
+            for coin, f in sorted(feats.items(), key=lambda kv: -kv[1]["ret5"]):
+                if len(v["pos"]) >= MAX_POS or coin in v["pos"] or float(v["cool"].get(coin, 0)) > now or v["cash"] < per * 0.5:
+                    continue
+                if not _wants(s, f, rnd):
+                    continue
+                ask = tk[coin]["ask"] * (1 + SLIP / 100)
+                cost = min(per, v["cash"])
+                qty = cost * (1 - fee) / ask
+                v["cash"] -= cost
+                v["pos"][coin] = {"px": cost / qty, "qty": qty, "cost": cost, "t": now, "at": _now(), "hi": cost / qty, "f": f}
+                out.append(f"🪙 {s['name']} {coin.upper()} 가상 매수 (5분 {f['ret5']:+.1f}% · 거래량 {f['vol']:.1f}배)")
+        for v in d["strats"].values():   # 끝난 재진입 금지는 지움
+            v["cool"] = {k: t for k, t in v["cool"].items() if t > now}
+        store.save(_file(), d)
+    return out
+
+
+def stats(trades: list[dict]) -> dict:
+    r = [float(t["ret"]) for t in trades]
+    if not r:
+        return {"n": 0}
+    h = len(r) // 2
+    return {"n": len(r), "avg": round(st.fmean(r), 2), "win": round(sum(x > 0 for x in r) / len(r) * 100),
+            "front": round(st.fmean(r[:h]), 2) if h else None, "back": round(st.fmean(r[h:]), 2),
+            "sum": round(sum(r) / MAX_POS, 2)}   # 한 거래에 장부의 1/3 씩 → 장부 전체 대비 누적 % (대략)
+
+
+def overview() -> dict:
+    d = load()
+    rows = []
+    for s in STRATS:
+        v = d["strats"][s["id"]]
+        st_ = stats(v["trades"])
+        rows.append({"id": s["id"], "name": s["name"], "held": len(v["pos"]), **st_,
+                     "rule": f"익절 {s['tp']:g}% · 손절 {s['sl']:g}% · 최대 {s['hold']}분"})
+    ctrl = next((r for r in rows if r["id"] == "R0"), {})
+    for r in rows:
+        r["edge"] = round(r["avg"] - ctrl["avg"], 2) if r.get("n", 0) >= 5 and ctrl.get("n", 0) >= 5 else None
+    rows.sort(key=lambda r: (-(r.get("n", 0) >= 5), -(r.get("avg") or -99)))
+    return {"rows": rows, "t": d.get("t", ""), "candidates": len(_cache.get("feats") or {})}
+
+
+def text() -> str:
+    ov = overview()
+    rows = [r for r in ov["rows"] if r.get("n")]
+    if not rows:
+        return "🪙 코인 가상 매매: 아직 끝난 거래 없음"
+    return "🪙 코인 가상 매매: " + " · ".join(f"{r['name']} {r['n']}건 {r['avg']:+.2f}%" for r in rows[:5])
+
+
+def start(log=print) -> None:
+    """24시간 뒤에서 (20초마다) · 오류가 나도 매매 엔진엔 영향 없음"""
+    global _thread
+    if _thread and _thread.is_alive():
+        return
+
+    def loop():
+        from . import autotrade as at
+        fails = 0
+        while True:
+            c = at.config()
+            every = max(10, int(c.get("coin_interval_sec", 20)))
+            if c.get("coin_on", True):
+                try:
+                    for m in step(c, log):
+                        log(m)
+                    fails = 0
+                except Exception as e:
+                    fails += 1
+                    if fails in (1, 10, 100):
+                        log(f"🪙 코인 시세 오류 ({fails}번째): {type(e).__name__}: {str(e)[:120]}")
+            time.sleep(every)
+    _thread = threading.Thread(target=loop, daemon=True, name="coin")
+    _thread.start()
