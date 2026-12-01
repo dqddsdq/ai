@@ -30,7 +30,7 @@ BOOK = 1_000_000.0
 MAX_POS = 3
 SLIP = 0.05          # % 한쪽 (호가 위에 더)
 LOSS_COOLDOWN = 30 * 60
-SCAN_EVERY = 40      # 초 · 1분봉 후보 확인 간격 (잦은 매매용으로 조금 자주)
+SCAN_EVERY = 15      # 초 · 1분봉·호가창 후보 확인 간격 (따로 도는 스레드 · 보유 정리는 1초마다)
 SCAN_TOP = 25        # 오늘 많이 오른 순 이만큼만 1분봉 받음
 _lock = threading.Lock()
 _thread = None
@@ -79,8 +79,8 @@ def _get(path: str, timeout: int = 10) -> dict:
 
 
 def tickers() -> dict:
-    """{코인: {last, first, high, low, value(하루 거래대금 원), ask, bid}} · 10초 보관"""
-    if time.time() - _cache["t"] < 10 and _cache["tickers"]:
+    """{코인: {last, first, high, low, value(하루 거래대금 원), ask, bid}} · 1초 보관 (한 번에 원화 코인 전체)"""
+    if time.time() - _cache["t"] < 0.9 and _cache["tickers"]:
         return _cache["tickers"]
     out = {}
     for x in _get("/ticker_new/KRW").get("tickers") or []:
@@ -166,28 +166,58 @@ def load() -> dict:
     return d
 
 
-def _fee(c: dict) -> float:
-    return float(c.get("coin_fee_pct", 0.2)) / 100
+def _fees(c: dict, coin: str | None = None) -> tuple[float, float]:
+    """(판단용, 실제) 수수료 비율 — 🤖 알아서: 코인원 키가 있으면 내 실제 수수료(코인별 taker)를 받아 씀
+    · 판단용 = max(실제, 기본 coin_fee_pct) → 이벤트 0% 가 끝나도 전략이 안 망가지게 보수적으로
+    · 실제 = 지금 내 수수료 (이벤트였다면 성적 ret_ev 에 씀) · 키 없으면 설정값 그대로"""
+    base = float(c.get("coin_fee_pct", 0.02))
+    real = float(c.get("coin_fee_event_pct", 0.0))
+    if c.get("coin_fee_auto", True):
+        try:
+            from . import coinone_ro
+            f = coinone_ro._cache.get("fees") or {}
+        except Exception:
+            f = {}
+        x = f.get(coin) if coin else None
+        if x is None and f:
+            x = {"taker": st.median(v["taker"] for v in f.values())}
+        if x is not None:
+            real = float(x["taker"])
+            base = max(base, real)
+    return base / 100, real / 100
 
 
-def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
-    """한 바퀴: 보유 정리(매 바퀴) + 새 후보 (SCAN_EVERY 초마다)"""
-    rnd = rnd or random.Random()
+def fee_info(c: dict) -> dict:
+    """화면용: 지금 쓰는 수수료(%)와 어디서 왔는지"""
+    j, r = _fees(c)
+    try:
+        from . import coinone_ro
+        auto = bool(coinone_ro._cache.get("fees")) and c.get("coin_fee_auto", True)
+    except Exception:
+        auto = False
+    return {"judge": round(j * 100, 4), "real": round(r * 100, 4), "auto": auto}
+
+
+def exits(c: dict) -> list[str]:
+    """보유 정리만 (1초마다) — 시세는 원화 전체 한 번(1초 보관)으로 · 바뀐 게 있을 때만 파일 저장"""
     out = []
     tk = tickers()
     now = time.time()
-    fee = _fee(c)
     with _lock:
         d = load()
+        dirty = False
         for s in STRATS:
             v = d["strats"][s["id"]]
             for coin, p in list(v["pos"].items()):
                 t = tk.get(coin)
                 if not t or not t.get("bid"):
                     continue
+                fee, ev_fee = _fees(c, coin)
                 bid = t["bid"] * (1 - SLIP / 100)
                 r = (bid / p["px"] - 1) * 100
-                p["hi"] = max(float(p.get("hi") or p["px"]), bid)
+                if bid > float(p.get("hi") or p["px"]):
+                    p["hi"] = bid
+                    _cache["hi_dirty"] = True
                 peak = (p["hi"] / p["px"] - 1) * 100
                 drop = (bid / p["hi"] - 1) * 100
                 mins = (now - p["t"]) / 60
@@ -198,20 +228,27 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
                     gross = p["qty"] * bid * (1 - fee)
                     ret = (gross / p["cost"] - 1) * 100
                     v["cash"] += gross
-                    ev_fee = float(c.get("coin_fee_event_pct", 0.0)) / 100   # 🎁 이벤트 수수료였다면 (참고용 · 판단은 기본 수수료로)
-                    ret_ev = ((p["qty"] * bid * (1 - ev_fee)) / (p["cost"] * (1 - fee) / (1 - ev_fee)) - 1) * 100
+                    ret_ev = ((p["qty"] * bid * (1 - ev_fee)) / (p["cost"] * (1 - fee) / (1 - ev_fee)) - 1) * 100   # 실제 수수료였다면
                     v["trades"].append({"coin": coin, "in": p["at"], "out": _now(), "ret": round(ret, 3), "ret_ev": round(ret_ev, 3), "why": why,
-                                        "mins": round(mins), "f": p.get("f", {})})
+                                        "mins": round(mins), "secs": round(now - p["t"]), "f": p.get("f", {})})
                     v["trades"] = v["trades"][-500:]
                     if ret < 0:
                         v["cool"][coin] = now + LOSS_COOLDOWN
                     del v["pos"][coin]
+                    dirty = True
                     out.append(f"🪙 {s['name']} {coin.upper()} {why} {ret:+.2f}%")
-        d["t"] = _now()
-        store.save(_file(), d)
-    if now - _cache["scan_t"] < SCAN_EVERY:
-        return out
-    _cache["scan_t"] = now
+        if dirty or (_cache.get("hi_dirty") and now - _cache.get("save_t", 0) >= 30):   # 고점만 바뀐 건 30초에 한 번
+            d["t"] = _now()
+            store.save(_file(), d)
+            _cache.update(hi_dirty=False, save_t=now)
+    return out
+
+
+def scan(c: dict, rnd: random.Random | None = None) -> list[str]:
+    """새 후보: 1분봉 + 호가창 받고 → 전략별 가상 매수 (SCAN_EVERY 초마다 · 따로 도는 스레드)"""
+    rnd = rnd or random.Random()
+    out = []
+    tk = tickers()
     minv = float(c.get("coin_min_value", 3e8))
     pool = [(k, t) for k, t in tk.items() if k not in STABLE and t["value"] >= minv and t.get("bid") and t.get("ask")
             and (t["ask"] / t["bid"] - 1) * 100 <= 0.5]
@@ -233,6 +270,8 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
             feats[coin] = f
         time.sleep(0.05)
     _cache["feats"] = feats
+    tk = tickers()   # 후보 보는 사이 값이 바뀌었을 수 있음 → 산 값은 지금 호가로
+    now = time.time()
     with _lock:
         d = load()
         for s in STRATS:
@@ -241,9 +280,16 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
             for coin, f in sorted(feats.items(), key=lambda kv: -kv[1]["ret5"]):
                 if len(v["pos"]) >= MAX_POS or coin in v["pos"] or float(v["cool"].get(coin, 0)) > now or v["cash"] < per * 0.5:
                     continue
+                t = tk.get(coin) or {}
+                if not (t.get("ask") and t.get("bid")):
+                    continue
+                fee, _ = _fees(c, coin)
+                cost_rt = (fee * 2) * 100 + SLIP * 2 + (t["ask"] / t["bid"] - 1) * 100   # 🤖 한 번 사고팔 때 드는 비용(%)
+                if float(s["tp"]) < cost_rt * 1.5:   # 익절 목표가 비용을 못 넘으면 그 전략은 이 코인 안 삼
+                    continue
                 if not _wants(s, f, rnd):
                     continue
-                ask = tk[coin]["ask"] * (1 + SLIP / 100)
+                ask = t["ask"] * (1 + SLIP / 100)
                 cost = min(per, v["cash"])
                 qty = cost * (1 - fee) / ask
                 v["cash"] -= cost
@@ -254,7 +300,18 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
                 out.append(f"🪙 {s['name']} {coin.upper()} 가상 매수 (5분 {f['ret5']:+.1f}% · 거래량 {f['vol']:.1f}배)")
         for v in d["strats"].values():   # 끝난 재진입 금지는 지움
             v["cool"] = {k: t for k, t in v["cool"].items() if t > now}
+        d["t"] = _now()
         store.save(_file(), d)
+    return out
+
+
+def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
+    """한 바퀴 (테스트·수동용): 보유 정리 + SCAN_EVERY 초 지났으면 새 후보"""
+    out = exits(c)
+    now = time.time()
+    if now - _cache["scan_t"] >= SCAN_EVERY:
+        _cache["scan_t"] = now
+        out += scan(c, rnd)
     return out
 
 
@@ -313,26 +370,39 @@ def text() -> str:
 
 
 def start(log=print) -> None:
-    """24시간 뒤에서 (20초마다) · 오류가 나도 매매 엔진엔 영향 없음"""
+    """24시간 뒤에서 — ⚡ 보유 정리는 1초마다 (원화 전체 시세 1번) · 새 후보는 15초마다 따로 (1분봉·호가창)
+    · 코인원 공개 API 한도 분당 1200 회 중 대략 350 회 이하 · 오류가 나도 주식 매매 엔진엔 영향 없음"""
     global _thread
     if _thread and _thread.is_alive():
         return
 
-    def loop():
+    def guard(name, fn, every_key, default, floor):
         from . import autotrade as at
         fails = 0
         while True:
             c = at.config()
-            every = max(10, int(c.get("coin_interval_sec", 20)))
+            t0 = time.time()
             if c.get("coin_on", True):
                 try:
-                    for m in step(c, log):
+                    for m in fn(c):
                         log(m)
                     fails = 0
                 except Exception as e:
                     fails += 1
-                    if fails in (1, 10, 100):
-                        log(f"🪙 코인 시세 오류 ({fails}번째): {type(e).__name__}: {str(e)[:120]}")
-            time.sleep(every)
-    _thread = threading.Thread(target=loop, daemon=True, name="coin")
+                    if fails in (1, 10, 100, 1000):
+                        log(f"🪙 코인 {name} 오류 ({fails}번째): {type(e).__name__}: {str(e)[:120]}")
+            every = max(floor, float(c.get(every_key, default)))
+            time.sleep(max(0.2, every - (time.time() - t0)))
+
+    def scan_job(c):
+        try:   # 🤖 내 실제 수수료 (키 있을 때만 · 6시간 보관)
+            from . import coinone_ro
+            coinone_ro.fees()
+        except Exception:
+            pass
+        _cache["scan_t"] = time.time()
+        return scan(c)
+
+    _thread = threading.Thread(target=guard, args=("매도 확인", exits, "coin_exit_sec", 1, 1), daemon=True, name="coin")
     _thread.start()
+    threading.Thread(target=guard, args=("후보 찾기", scan_job, "coin_scan_sec", SCAN_EVERY, 10), daemon=True, name="coin-scan").start()

@@ -834,6 +834,34 @@ def 코인은_가상만_불리하게_체결():
 
 
 @case
+def 코인원_계좌는_보기만():
+    import re as _re
+    from . import coin, coinone_ro
+    src = Path(coinone_ro.__file__).read_text(encoding="utf-8")
+    code = "\n".join(x for x in src.splitlines() if not x.strip().startswith("#") and '"""' not in x)
+    assert set(coinone_ro.ALLOWED) == {"/v2.1/account/balance/all", "/v2.1/account/trade_fee"}, coinone_ro.ALLOWED
+    assert not _re.search(r"/order|cancel|withdraw|/transaction|/coin/|limit_order|market_order", code.replace('"limit"', "")), "보기 전용에 주문·출금 주소가 있음"
+    assert len(_re.findall(r"urlopen\(", code)) == 1, "요청은 _post 한 곳에서만 (허용 목록 검사 뒤)"
+    try:
+        coinone_ro._post("/v2.1/order")
+        raise AssertionError("허용 안 된 주소를 막지 않음")
+    except PermissionError:
+        pass
+    o = dict(coinone_ro._cache)
+    try:
+        coinone_ro._cache["fees"] = {"btc": {"maker": 0.0, "taker": 0.0}, "xrp": {"maker": 0.0, "taker": 0.0}}
+        j, r = coin._fees({"coin_fee_pct": 0.02, "coin_fee_auto": True}, "btc")
+        assert abs(j - 0.0002) < 1e-12 and r == 0.0, ("이벤트 0% 여도 판단은 기본 0.02% · 실제는 0%", j, r)
+        coinone_ro._cache["fees"] = {"btc": {"maker": 0.1, "taker": 0.2}}
+        j, r = coin._fees({"coin_fee_pct": 0.02, "coin_fee_auto": True}, "eth")
+        assert abs(j - 0.002) < 1e-12 and abs(r - 0.002) < 1e-12, ("실제가 더 비싸면 실제로 · 없는 코인은 중앙값", j, r)
+        j, r = coin._fees({"coin_fee_pct": 0.02, "coin_fee_event_pct": 0.0, "coin_fee_auto": False}, "btc")
+        assert abs(j - 0.0002) < 1e-12 and r == 0.0, "자동 끄면 설정값"
+    finally:
+        coinone_ro._cache.clear(); coinone_ro._cache.update(o)
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

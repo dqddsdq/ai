@@ -154,7 +154,7 @@ class _Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-COIN_KEYS = ("coin_on", "coin_min_value", "coin_fee_pct", "coin_fee_event_pct")
+COIN_KEYS = ("coin_on", "coin_min_value", "coin_fee_pct", "coin_fee_event_pct", "coin_fee_auto", "coin_exit_sec", "coin_scan_sec")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -342,7 +342,13 @@ class Handler(BaseHTTPRequestHandler):
             from . import coin
             try:
                 c = at.config()
-                return self._json({**coin.detail(), "config": {k: c.get(k) for k in COIN_KEYS}})
+                acct = {}
+                try:   # 🔑 내 코인원 잔고 (보기만 · 이 PC 화면에만 · GitHub·로그엔 안 남김)
+                    from . import coinone_ro
+                    acct = coinone_ro.account(coin._cache.get("tickers") or {})
+                except Exception as e:
+                    acct = {"keys": True, "msg": f"조회 실패: {type(e).__name__}"}
+                return self._json({**coin.detail(), "config": {k: c.get(k) for k in COIN_KEYS}, "fee": coin.fee_info(c), "account": acct})
             except Exception as e:
                 return self._json({"rows": [], "error": f"{type(e).__name__}: {e}"})
         if path == "/api/ai-list":   # ☑️ 채팅 위 '대화 상대' 체크칸

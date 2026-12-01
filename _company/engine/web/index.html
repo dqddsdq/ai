@@ -747,8 +747,11 @@ pre.result { background: var(--code-bg); border-radius: 10px; padding: 12px 14px
   <section class="view" id="view-coin">
     <div class="scroll"><div class="column">
       <div class="page-head">🪙 코인</div>
-      <p class="page-sub">코인원 공개 시세로 <b>가상으로만</b> 사고팔아요 (실제 주문 없음 · 키 없이 돌아감) · 24시간 · 전략 여러 개를 각자 가상 장부로 비교해서 🎲 무작위 대조군보다 확실히 나은 전략을 찾아요.
+      <p class="page-sub">코인원 공개 시세로 <b>가상으로만</b> 사고팔아요 (실제 주문 없음 · 키 없이 돌아감) · 24시간 · 보유 정리는 1초마다 확인 · 전략 여러 개를 각자 가상 장부로 비교해서 🎲 무작위 대조군보다 확실히 나은 전략을 찾아요.
         사기는 매도 1호가, 팔기는 매수 1호가로 불리하게 계산해요. 주식 자동매매와는 따로 돌아요.</p>
+      <div class="card"><b>🔑 내 코인원 계좌</b> <span class="muted" style="font-size:12.5px">보기만 (주문·출금 기능 없음) · 이 PC 화면에만 보여요</span>
+        <div id="coin-acct" class="tlog" style="margin-top:8px;max-height:none"></div>
+      </div>
       <div class="card"><b>📊 전략별 성적</b> <span class="muted" style="font-size:12.5px">끝난 거래 평균(기본 수수료) · 괄호 = 이벤트 수수료였다면 · 대조군 대비 = 무작위로 샀을 때보다 얼마나 나은지</span>
         <div id="coin-board" class="tlog" style="margin-top:8px;max-height:none"></div>
       </div>
@@ -764,7 +767,11 @@ pre.result { background: var(--code-bg); border-radius: 10px; padding: 12px 14px
           <label>최소 하루 거래대금(원)<input id="c-coin_min_value" type="number"></label>
           <label>수수료(%) 사고팔 때 각각 — 판단 기준<input id="c-coin_fee_pct" type="number" step="0.01"></label>
           <label>이벤트 수수료(%) — 화면 참고용<input id="c-coin_fee_event_pct" type="number" step="0.01"></label>
+          <label>보유 정리 확인(초)<input id="c-coin_exit_sec" type="number" min="1"></label>
+          <label>새 후보 확인(초)<input id="c-coin_scan_sec" type="number" min="10"></label>
         </div>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="c-coin_fee_auto"> 🤖 수수료 알아서 (키가 있으면 내 실제 수수료로 · 판단은 기본 수수료보다 낮게 안 잡음)</label>
+        <div id="coin-fee" class="muted" style="font-size:12.5px;margin-top:4px"></div>
         <div class="muted" style="font-size:12.5px;margin-top:6px">코인원 수수료 안내 기준: Open API 기본 0.02% (지금 이벤트 0%, 30일). 실전 키는 🧰 도구 화면 — 출금 권한 없는 키만.</div>
         <div class="row" style="margin-top:10px"><button class="btn" id="coin-save">저장</button> <span class="muted" id="coin-save-out"></span></div>
       </div>
@@ -899,7 +906,7 @@ function show(view) {
   clearInterval(coinTimer);
   clearInterval(cv.timer);
   if (view === "charts") cv.open();
-  if (view === "coin") { renderCoin(true); coinTimer = setInterval(() => renderCoin(false), 15000); }
+  if (view === "coin") { renderCoin(true); coinTimer = setInterval(() => renderCoin(false), 3000); }
   if (view === "trade") { renderTrade(); renderLiveCharts(true); tradeTimer = setInterval(() => { renderTrade(false); renderLiveCharts(); }, 15000); }
   $("#top-title").textContent = view === "chat" ? (state.conv?.title || "") : "";
 }
@@ -1587,14 +1594,21 @@ async function renderCoin(fillForm = true) {
       + (p.tp ? ` <span class="muted">(매도벽 앞 익절 +${(+p.tp).toFixed(2)}%)</span>` : "") + `</div>`).join("") : `<span class="muted">지금 가상 보유 없음</span>`;
   $("#coin-recent").innerHTML = (d.recent || []).length ? d.recent.map(t => `<div><span class="muted">${esc((t.out || "").slice(5, 16))}</span> <b>${esc(t.coin)}</b> · ${esc(t.strat)} · ${esc(t.why || "")} ${sg(t.ret)}`
       + ` <span class="muted">${t.mins}분</span></div>`).join("") : `<span class="muted">아직 끝난 거래 없음</span>`;
+  const a = d.account || {}, won = v => Math.round(+v || 0).toLocaleString() + "원";
+  $("#coin-acct").innerHTML = a.rows ? `<div>총 평가 <b>${won(a.total)}</b></div>` + a.rows.map(r => `<div><b>${esc(r.currency)}</b> · ${won(r.value)}`
+      + (r.ret != null ? ` · 평단 대비 ${sg(r.ret)}` : "") + (r.locked ? ` <span class="muted">(주문에 묶인 것 있음)</span>` : "") + `</div>`).join("")
+      + (a.err ? `<div class="muted">⚠️ ${esc(a.err)}</div>` : "")
+    : `<span class="muted">${esc(a.msg || "")}</span>`;
+  if (d.fee) $("#coin-fee").textContent = `지금 계산: 판단 ${d.fee.judge}% · 실제 ${d.fee.real}% (사고팔 때 각각) — ${d.fee.auto ? "내 계좌 수수료 자동" : "설정값"}`;
   if (fillForm && d.config) {
     $("#c-coin_on").checked = !!d.config.coin_on;
-    ["coin_min_value", "coin_fee_pct", "coin_fee_event_pct"].forEach(k => $("#c-" + k).value = d.config[k] ?? "");
+    $("#c-coin_fee_auto").checked = d.config.coin_fee_auto !== false;
+    ["coin_min_value", "coin_fee_pct", "coin_fee_event_pct", "coin_exit_sec", "coin_scan_sec"].forEach(k => $("#c-" + k).value = d.config[k] ?? "");
   }
 }
 $("#coin-save").onclick = async () => {
-  const body = { coin_on: $("#c-coin_on").checked };
-  ["coin_min_value", "coin_fee_pct", "coin_fee_event_pct"].forEach(k => body[k] = $("#c-" + k).value);
+  const body = { coin_on: $("#c-coin_on").checked, coin_fee_auto: $("#c-coin_fee_auto").checked };
+  ["coin_min_value", "coin_fee_pct", "coin_fee_event_pct", "coin_exit_sec", "coin_scan_sec"].forEach(k => body[k] = $("#c-" + k).value);
   const r = await api("/api/coin/config", body);
   $("#coin-save-out").textContent = r.ok === false ? "⚠️ " + (r.message || "저장 실패") : "저장했어요";
   renderCoin(true);
