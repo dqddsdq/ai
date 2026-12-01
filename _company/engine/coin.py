@@ -156,10 +156,74 @@ def _wants(s: dict, f: dict, rnd: random.Random) -> bool:
     return f["ret5"] >= s["ret5"] and f["vol"] >= s["vol"]
 
 
+CONTROLS = ("R0", "R1")
+EVOLVE_EVERY = 6 * 3600   # 🧬 6시간마다 전략 진화
+EVO_MIN_N = 30            #    이만큼 거래한 전략끼리만 비교
+EVO_MAX = 10              #    변형 전략 최대 수
+MIN_ACTIVE = 6            #    살아 있는 전략(대조군 빼고) 최소 수
+MUT_KEYS = ("tp", "sl", "trail", "hold", "time_min", "ret5", "vol", "ob_imb", "tp_wall", "max_spread", "ret30", "day")
+
+
+def all_strats(d: dict | None = None) -> list[dict]:
+    """기본 전략 + 🧬 진화로 생긴 변형 (기록 파일에 있음)"""
+    d = d if d is not None else store.load(_file(), lambda: {})
+    return STRATS + [x for x in (d.get("evolved") or []) if isinstance(x, dict) and x.get("id")]
+
+
+def active(d: dict) -> list[dict]:
+    """새로 살 수 있는 전략 (은퇴한 건 빼고 · 이미 산 건 규칙대로 마저 정리)"""
+    ret = set(d.get("retired") or [])
+    return [s for s in all_strats(d) if s["id"] not in ret]
+
+
+def _ctrl(s: dict) -> str:
+    return s.get("ctrl") or ("R1" if s["id"][0] in "SO" else "R0")
+
+
+def evolve(d: dict, rnd: random.Random | None = None) -> list[str]:
+    """🧬 자동 학습: 30건↑ 전략 중 대조군보다 못한 꼴찌는 은퇴 → 가장 잘하는 전략을 조금씩 바꾼 변형을 새로 넣음.
+    (대조군은 안 건드림 · 살아 있는 전략 MIN_ACTIVE 개 유지 · 은퇴해도 기록은 남음)"""
+    rnd = rnd or random.Random()
+    rows = {r["id"]: r for r in _rows(d)}
+    alive = [s for s in active(d) if s["id"] not in CONTROLS]
+    ranked = [s for s in alive if rows.get(s["id"], {}).get("n", 0) >= EVO_MIN_N]
+    out: list[str] = []
+    if len(ranked) < 2:
+        return out
+    key = lambda s: rows[s["id"]]["avg"]   # noqa: E731
+    best, worst = max(ranked, key=key), min(ranked, key=key)
+    if rows[best["id"]]["avg"] <= 0 and (rows[best["id"]].get("edge") or 0) <= 0:
+        return out   # 잘하는 게 하나도 없으면 변형도 안 만듦 (나쁜 걸 퍼뜨리지 않게)
+    if best["id"] != worst["id"] and (rows[worst["id"]].get("edge") or 0) < 0 and len(alive) > MIN_ACTIVE:
+        d.setdefault("retired", []).append(worst["id"])
+        out.append(f"🧬 코인 전략 은퇴: {worst['name']} ({rows[worst['id']]['n']}건 평균 {rows[worst['id']]['avg']:+.2f}% · 대조군보다 못함)")
+    evo = list(d.get("evolved") or [])
+    k = int(d.get("evo_k", 0)) + 1
+    child = {kk: vv for kk, vv in best.items() if kk not in ("id", "name", "parent", "born")}
+    for kk in MUT_KEYS:
+        if isinstance(child.get(kk), (int, float)) and not isinstance(child.get(kk), bool):
+            child[kk] = round(child[kk] * rnd.uniform(0.75, 1.3), 3)
+    if isinstance(child.get("pull"), (list, tuple)):
+        child["pull"] = [round(x * rnd.uniform(0.8, 1.25), 2) for x in child["pull"]]
+    for kk in ("hold", "time_min"):
+        child[kk] = max(1, int(round(child[kk])))
+    child["sl"] = max(0.2, child["sl"]); child["tp"] = max(0.2, child["tp"])
+    child.update(id=f"E{k}", name=f"🧬 {best['name'].replace('🧬 ', '')} 변형{k}", parent=best["id"], ctrl=_ctrl(best), born=_now())
+    evo.append(child)
+    retired = set(d.get("retired") or [])
+    while len([x for x in evo if x["id"] not in retired]) > EVO_MAX:   # 변형이 너무 많으면 가장 못한 변형 은퇴
+        live_evo = [x for x in evo if x["id"] not in retired and x["id"] != child["id"]]
+        w = min(live_evo, key=lambda x: rows.get(x["id"], {}).get("avg", 0) if rows.get(x["id"], {}).get("n", 0) >= 10 else 9)
+        retired.add(w["id"])
+    d["evolved"], d["retired"], d["evo_k"] = evo[-60:], sorted(retired), k
+    out.append(f"🧬 코인 새 변형: {child['name']} (익절 {child['tp']:g}% · 손절 {child['sl']:g}% · 부모 {rows[best['id']]['n']}건 평균 {rows[best['id']]['avg']:+.2f}%)")
+    return out
+
+
 def load() -> dict:
     d = store.load(_file(), lambda: {})
     d.setdefault("strats", {})
-    for s in STRATS:
+    for s in all_strats(d):
         v = d["strats"].setdefault(s["id"], {})
         v.setdefault("pos", {}); v.setdefault("trades", []); v.setdefault("cash", BOOK); v.setdefault("cool", {})
     d.setdefault("t", "")
@@ -206,7 +270,7 @@ def exits(c: dict) -> list[str]:
     with _lock:
         d = load()
         dirty = False
-        for s in STRATS:
+        for s in all_strats(d):
             v = d["strats"][s["id"]]
             for coin, p in list(v["pos"].items()):
                 t = tk.get(coin)
@@ -280,7 +344,7 @@ def scan(c: dict, rnd: random.Random | None = None) -> list[str]:
     signals: list = []
     with _lock:
         d = load()
-        for s in STRATS:
+        for s in active(d):
             v = d["strats"][s["id"]]
             per = BOOK / MAX_POS
             for coin, f in sorted(feats.items(), key=lambda kv: -kv[1]["ret5"]):
@@ -343,27 +407,35 @@ def stats(trades: list[dict]) -> dict:
             "sum": round(sum(r) / MAX_POS, 2), "avg_ev": round(st.fmean(re_), 2)}   # 한 거래에 장부의 1/3 씩 → 장부 전체 대비 누적 % (대략)
 
 
-def overview() -> dict:
-    d = load()
+def _rows(d: dict) -> list[dict]:
     rows = []
-    for s in STRATS:
-        v = d["strats"][s["id"]]
+    ret = set(d.get("retired") or [])
+    for s in all_strats(d):
+        v = d["strats"].get(s["id"]) or {"pos": {}, "trades": []}
         st_ = stats(v["trades"])
-        rows.append({"id": s["id"], "name": s["name"], "held": len(v["pos"]), **st_,
+        st_["recent"] = stats(v["trades"][-30:]).get("avg")   # 최근 30건 (요즘 실력)
+        rows.append({"id": s["id"], "name": s["name"], "held": len(v["pos"]), **st_, "retired": s["id"] in ret, "ctrl": _ctrl(s),
                      "rule": f"익절 {s['tp']:g}% · 손절 {s['sl']:g}% · 최대 {s['hold']}분"})
     by_id = {r["id"]: r for r in rows}
-    for r in rows:   # 잦은 매매(S)·호가(O) 는 잦은 매매 대조군(R1) 과, 나머지는 R0 과 비교
-        ctrl = by_id.get("R1" if r["id"][0] in "SO" else "R0", {})
-        r["edge"] = round(r["avg"] - ctrl["avg"], 2) if r.get("n", 0) >= 5 and ctrl.get("n", 0) >= 5 and r["id"] not in ("R0", "R1") else None
-    rows.sort(key=lambda r: (-(r.get("n", 0) >= 5), -(r.get("avg") or -99)))
-    return {"rows": rows, "t": d.get("t", ""), "candidates": len(_cache.get("feats") or {})}
+    for r in rows:   # 잦은 매매(S)·호가(O) 와 그 변형은 잦은 매매 대조군(R1) 과, 나머지는 R0 과 비교
+        ctrl = by_id.get(r["ctrl"], {})
+        r["edge"] = round(r["avg"] - ctrl["avg"], 2) if r.get("n", 0) >= 5 and ctrl.get("n", 0) >= 5 and r["id"] not in CONTROLS else None
+    return rows
+
+
+def overview() -> dict:
+    d = load()
+    rows = _rows(d)
+    rows.sort(key=lambda r: (r["retired"], -(r.get("n", 0) >= 5), -(r.get("avg") or -99)))
+    return {"rows": rows, "t": d.get("t", ""), "candidates": len(_cache.get("feats") or {}),
+            "evolved": len(d.get("evolved") or []), "retired": len(d.get("retired") or []), "evo_t": d.get("evo_at", "")}
 
 
 def detail() -> dict:
     """🪙 코인 화면용: 전략 성적 + 지금 보유(전략·코인·지난 분·지금 수익률) + 최근 거래 (% 만)"""
     d = load()
     tk = _cache.get("tickers") or {}
-    names = {s["id"]: s["name"] for s in STRATS}
+    names = {s["id"]: s["name"] for s in all_strats(d)}
     now = time.time()
     pos, recent = [], []
     for sid, v in d["strats"].items():
@@ -418,7 +490,15 @@ def start(log=print) -> None:
         except Exception:
             pass
         _cache["scan_t"] = time.time()
-        return scan(c)
+        out = scan(c)
+        with _lock:   # 🧬 6시간마다 전략 진화 (자동 학습)
+            d = load()
+            if time.time() - float(d.get("evo_ts", 0)) >= EVOLVE_EVERY:
+                msgs = evolve(d)
+                d["evo_ts"], d["evo_at"] = time.time(), _now()
+                store.save(_file(), d)
+                out += msgs
+        return out
 
     _thread = threading.Thread(target=guard, args=("매도 확인", exits, "coin_exit_sec", 1, 1), daemon=True, name="coin")
     _thread.start()

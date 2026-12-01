@@ -901,10 +901,11 @@ def 코인_실전은_출금없고_봇수량만():
             os.environ["COINONE_ACCESS_TOKEN"] = "t"; os.environ["COINONE_SECRET_KEY"] = "s"
             c = {"coin_live": True, "coin_live_budget_krw": 10000, "coin_live_strat": "auto", "coin_live_max_loss_pct": 5}
             st_ = {"id": "S2", "name": "t", "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8}
-            rows = [{"id": "S2", "name": "t", "n": 3, "avg": 0.5, "edge": 0.2}]
+            rows = [{"id": "S2", "name": "t", "n": 12, "avg": -0.3, "recent": -0.3, "edge": -0.4}, {"id": "O1", "name": "o", "n": 10, "avg": 0.4, "recent": 0.4, "edge": 0.3}]
             tk = {"xrp": {"ask": 1000.0, "bid": 999.0, "last": 1000.0}}
-            assert not coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "증명 안 된 전략(3건)인데 실전 매수"
-            rows[0]["n"] = 20
+            assert not coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "가상에서 지는 전략인데 실전 매수"
+            assert coinlive.pick(c, [{"id": "S2", "name": "t", "n": 0}, {"id": "O1", "name": "o", "n": 0}])[0] == ["S2", "O1"], "기록 없으면 바로 시작"
+            rows[0].update(avg=0.5, recent=0.5, edge=0.2)
             assert coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "증명된 전략인데 안 삼"
             assert coinlive._fmt(9950, 0) == "9950" and coinlive._fmt(0.5000, 8) == "0.5", "숫자 글자 변환"
             assert 5000 <= float(sent[-1]["amount"]) <= 10000 and sent[-1]["type"] == "MARKET" and float(sent[-1]["limit_price"]) <= 1003.01, sent[-1]
@@ -919,7 +920,11 @@ def 코인_실전은_출금없고_봇수량만():
             c2 = dict(c, coin_live=False)
             assert not coinlive.on_signal(c2, "S2", "xrp", {}, st_, tk, rows), "꺼져 있는데 삼"
             dd = coinlive.load(); dd["day"] = coinlive._today(); dd["day_pnl"] = -600.0; coinlive.store.save(coinlive._file(), dd)
-            assert not coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "하루 손해 한도 넘었는데 삼"
+            assert not coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "하루 손해 한도(5% 넣었을 때) 넘었는데 삼"
+            bal["KRW"] = 20000.0
+            c0 = dict(c, coin_live_budget_krw=0, coin_live_max_loss_pct=0)   # 기본: 제한 없음 · 원화 전부
+            assert coinlive.on_signal(c0, "S2", "xrp", {}, st_, tk, rows), "제한 없음인데 안 삼"
+            assert float(sent[-1]["amount"]) <= 20000 * 0.995 + 1, "현금(원화)보다 많이 사면 안 됨"
         finally:
             coinlive._post, coinlive._file, coinlive.time.sleep = o[0], o[1], o[2]
             for k, v in (("COINONE_ACCESS_TOKEN", o[3]), ("COINONE_SECRET_KEY", o[4])):
@@ -927,6 +932,30 @@ def 코인_실전은_출금없고_봇수량만():
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+
+@case
+def 코인_전략_자동_진화():
+    import random as _r
+    from . import coin
+    def tr(avg, n):
+        return [{"coin": "a", "ret": avg, "ret_ev": avg} for _ in range(n)]
+    d = {"strats": {}}
+    for s_ in coin.STRATS:
+        d["strats"][s_["id"]] = {"pos": {}, "trades": tr(0.0, 40), "cash": coin.BOOK, "cool": {}}
+    d["strats"]["S2"]["trades"] = tr(0.8, 40)
+    d["strats"]["M4"]["trades"] = tr(-1.5, 40)
+    msgs = coin.evolve(d, _r.Random(1))
+    assert "M4" in d.get("retired", []), ("대조군보다 못한 꼴찌 은퇴", msgs)
+    e = d["evolved"][-1]
+    assert e["parent"] == "S2" and e["ctrl"] == "R1" and e["id"] == "E1" and e["tp"] > 0 and isinstance(e["hold"], int), e
+    assert not set(d["retired"]) & {"R0", "R1"}, "대조군은 은퇴 안 함"
+    assert any(x["id"] == "E1" for x in coin.active(d)) and not any(x["id"] == "M4" for x in coin.active(d))
+    for v in d["strats"].values():
+        v["trades"] = tr(-0.5, 40)
+    n0 = len(d["evolved"])
+    coin.evolve(d, _r.Random(2))
+    assert len(d["evolved"]) == n0, "잘하는 전략이 없으면 변형 안 만듦"
 
 
 @case

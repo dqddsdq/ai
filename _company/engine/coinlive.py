@@ -1,10 +1,11 @@
 """💰 코인 실전 (코인원) — 사장님이 🪙 화면에서 직접 켤 때만 · 채팅으로는 못 켬.
 
 - 부를 수 있는 주소는 ALLOWED 셋뿐: 주문 넣기 · 주문 조회 · 잔고 조회 — ❌ 출금·입출금·주소 관련 코드는 아예 없음 (selftest 검사)
-- 돈: coin_live_budget_krw 원 안에서만 (계좌에 더 있어도 안 씀) · 한 번에 최소 5,000원(코인원 최소 주문) 이상
-- 무엇을 사나: 가상 전략 중 실력이 증명된 것(🤖 자동: 8건↑·평균 +·대조군보다 나음) 이 가상으로 살 때 같이 삼 — 또는 사장님이 고른 전략
+- 돈: 계좌 원화(현금)만 · 빌려서 사는 것 없음 · coin_live_budget_krw 0 = 원화 전부, 숫자 = 그 원 안에서만 · 한 번에 최소 5,000원 (코인원 최소 주문)
+- 무엇을 사나: 🤖 자동 = 지금 가상에서 잘하는 상위 3 전략(최근 30건)이 살 때 같이 삼 · 기록이 없으면 잦은 매매·호가 전략으로 바로 시작
+  · 실전에서 5건↑ 최근 평균이 − 인 전략은 실전에선 뺌 (실전 결과로 배움) — 또는 사장님이 고른 전략
 - 파는 것: 봇이 산 수량만 (사장님이 따로 가진 코인은 절대 안 건드림) · 1초마다 그 전략 규칙(익절·손절·수익 지키기·시간 손절)
-- 멈춤: 오늘 실전 손해가 예산의 coin_live_max_loss_pct% 넘으면 오늘은 새로 안 삼 · 3번 연속 손해면 1시간 쉼
+- 멈춤: 기본은 없음 (사장님 요청) · coin_live_max_loss_pct 를 넣으면 그 % 넘게 잃은 날은 새로 안 삼 + 3연속 손해 1시간 쉼
 - 주문은 시장가 + 가격 한도(limit_price: 사기 매도1호가 +0.3% · 팔기 매수1호가 −1%) → 얇은 호가에서 터무니없는 체결 막음
 - 기록: _cache/coin_live.json (금액 포함 · GitHub 에 안 올라감) · GitHub 요약엔 % 만
 """
@@ -31,7 +32,7 @@ ALLOWED = ("/v2.1/order", "/v2.1/order/detail", "/v2.1/account/balance/all")   #
 MIN_ORDER = 5000.0
 BUY_CAP = 0.3     # % 매도1호가 위로 이 이상은 안 삼
 SELL_FLOOR = 1.0  # % 매수1호가 아래로 이 이하로는 안 팜 (못 팔면 다음 초에 다시)
-AUTO_MIN_N = 8
+MAX_SLOTS = 10   # 동시에 가질 코인 수 최대 (원화가 많아도 이만큼 나눠서)
 _lock = threading.Lock()
 _err = {"n": 0, "t": 0.0}
 
@@ -132,17 +133,35 @@ def load() -> dict:
     return d
 
 
-def pick(c: dict, rows: list[dict]) -> tuple[str | None, str]:
-    """실전에 따라 할 전략 (id, 이유)"""
+TOP_K = 3
+
+
+def live_stat(d: dict) -> dict:
+    """전략별 실전 성적 {sid: [ret...]} — 실전에서 계속 지면 가상이 좋아도 실전에선 뺌"""
+    by: dict = {}
+    for t in d.get("trades") or []:
+        if t.get("ret") is not None:
+            by.setdefault(t.get("sid"), []).append(float(t["ret"]))
+    return by
+
+
+def pick(c: dict, rows: list[dict], d: dict | None = None) -> tuple[list[str], str]:
+    """실전에 따라 할 전략들 (ids, 이유) — 🤖 자동: 지금 잘하는 상위 TOP_K (최근 30건 평균 기준 · 기다림 없음)"""
     want = str(c.get("coin_live_strat") or "auto")
     if want != "auto":
-        return (want, "사장님이 고른 전략") if any(r["id"] == want for r in rows) else (None, f"전략 {want} 없음")
-    ok = [r for r in rows if r["id"] not in ("R0", "R1") and r.get("n", 0) >= AUTO_MIN_N and (r.get("avg") or 0) > 0
-          and (r.get("edge") is None or r["edge"] > 0)]
-    if not ok:
-        return None, f"🤖 자격 갖춘 전략 기다리는 중 (가상 {AUTO_MIN_N}건↑ · 평균 + · 대조군보다 나음)"
-    best = max(ok, key=lambda r: (r["avg"], r["n"]))
-    return best["id"], f"🤖 자동: {best['name']} (가상 {best['n']}건 평균 {best['avg']:+.2f}%)"
+        return ([want], "사장님이 고른 전략") if any(r["id"] == want for r in rows) else ([], f"전략 {want} 없음")
+    ls = live_stat(d or load())
+    bad_live = {k for k, v in ls.items() if len(v) >= 5 and sum(v[-10:]) / len(v[-10:]) < 0}   # 실전 최근 10건 평균 − → 실전 제외
+    pool = [r for r in rows if r["id"] not in ("R0", "R1") and not r.get("retired") and r["id"] not in bad_live]
+    scored = [r for r in pool if r.get("n", 0) >= 3 and (r.get("recent") if r.get("recent") is not None else r.get("avg", 0)) > 0
+              and (r.get("edge") is None or r["edge"] > -0.05)]
+    scored.sort(key=lambda r: -(r.get("recent") if r.get("recent") is not None else r["avg"]))
+    ids = [r["id"] for r in scored[:TOP_K]]
+    if not ids:   # 아직 기록이 없으면 잦은 매매·호가 전략으로 바로 시작 (실전 결과로 다시 배움)
+        ids = [x for x in ("S2", "O1") if x not in bad_live and any(r["id"] == x and not r.get("retired") for r in rows)]
+        return ids, "🤖 자동: 아직 가상 기록이 적어서 잦은 매매·호가 전략으로 시작" + (f" (실전에서 진 전략 제외: {', '.join(sorted(bad_live))})" if bad_live else "")
+    names = {r["id"]: r["name"] for r in rows}
+    return ids, "🤖 자동: 지금 잘하는 " + " · ".join(names.get(i, i) for i in ids) + (f" (실전에서 진 전략 제외: {', '.join(sorted(bad_live))})" if bad_live else "")
 
 
 def _status_ok(c: dict, d: dict) -> str:
@@ -151,12 +170,14 @@ def _status_ok(c: dict, d: dict) -> str:
     if not has_keys():
         return "키 없음"
     if d["day"] != _today():
-        d.update(day=_today(), day_pnl=0.0)
-    budget = float(c.get("coin_live_budget_krw", 10000))
-    if d["day_pnl"] <= -budget * float(c.get("coin_live_max_loss_pct", 5)) / 100:
-        return "오늘 손해 한도 → 내일까지 새로 안 삼"
-    if d["halt_until"] > time.time():
-        return "3번 연속 손해 → 잠깐 쉼"
+        d.update(day=_today(), day_pnl=0.0, day_base=0.0)
+    lim = float(c.get("coin_live_max_loss_pct", 0) or 0)   # 0 = 제한 없음 (기본)
+    if lim > 0:
+        base = float(c.get("coin_live_budget_krw", 0) or 0) or float(d.get("day_base") or 0)
+        if base and d["day_pnl"] <= -base * lim / 100:
+            return "오늘 손해 한도 → 내일까지 새로 안 삼"
+        if d["halt_until"] > time.time():
+            return "3번 연속 손해 → 잠깐 쉼"
     return ""
 
 
@@ -166,23 +187,26 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
         d = load()
         if _status_ok(c, d):
             return ""
-        chosen, _ = pick(c, rows)
-        if chosen != sid or coin in d["pos"]:
-            return ""
-        budget = float(c.get("coin_live_budget_krw", 10000))
-        used = sum(float(p["cost"]) for p in d["pos"].values())
-        slots = max(1, int(budget // (MIN_ORDER * 1.1)))
-        if len(d["pos"]) >= slots:
+        chosen, _ = pick(c, rows, d)
+        if sid not in chosen or coin in d["pos"]:
             return ""
         t = tk.get(coin) or {}
         if not t.get("ask"):
             return ""
+        used = sum(float(p["cost"]) for p in d["pos"].values())
         try:
             mk = _market(coin)
             if not mk["ok"]:
                 return ""
             b0 = _bal()
-            amt = int(min(budget / slots, budget - used, b0.get("KRW", 0) * 0.995))
+            cash = b0.get("KRW", 0)   # 현금(원화)만 · 빌려서 사는 건 없음
+            budget = float(c.get("coin_live_budget_krw", 0) or 0) or (cash + used)   # 0 = 계좌 원화 전부
+            if not d.get("day_base"):
+                d["day_base"] = budget
+            slots = max(1, min(MAX_SLOTS, int(budget // (MIN_ORDER * 1.1))))
+            if len(d["pos"]) >= slots:
+                return ""
+            amt = int(min(budget / slots, budget - used, cash * 0.995))
             if amt < max(MIN_ORDER, mk["min"]) * 1.02:
                 return ""
             oid = _order("BUY", coin, amount=amt, limit_price=_tick_round(t["ask"] * (1 + BUY_CAP / 100), mk["unit"], up=False))
@@ -268,7 +292,7 @@ def tick(c: dict, tk: dict, log=print) -> list[str]:
             pnl = got - cost_part
             d["day_pnl"] = float(d.get("day_pnl", 0)) + pnl
             d["streak"] = d["streak"] + 1 if pnl < 0 else 0
-            if d["streak"] >= 3:
+            if d["streak"] >= 3 and float(c.get("coin_live_max_loss_pct", 0) or 0) > 0:
                 d["halt_until"], d["streak"] = now + 3600, 0
             d["trades"].append({"coin": coin, "in": p["at"], "out": _now(), "ret": round(ret, 3), "pnl": round(pnl), "why": why,
                                 "sid": p["sid"], "mins": round(mins)})
@@ -287,7 +311,7 @@ def tick(c: dict, tk: dict, log=print) -> list[str]:
 def status(c: dict, rows: list[dict], tk: dict) -> dict:
     """🪙 화면용 (이 PC 에서만)"""
     d = load()
-    chosen, why = pick(c, rows)
+    chosen, why = pick(c, rows, d)
     st_ = _status_ok(c, d) if c.get("coin_live") else "꺼짐"
     pos = []
     for coin, p in d["pos"].items():

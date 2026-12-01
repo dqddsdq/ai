@@ -44,7 +44,7 @@ CONFIG = SHARED_DIR / "autotrade.json"
 STATE = COMPANY_DIR / "_cache" / "autotrade_state.json"
 KST = timezone(timedelta(hours=9))
 DEFAULTS = {
-    "v": 11,                        # 설정 형식 버전 (예전 기본값 자동 갱신용)
+    "v": 12,                        # 설정 형식 버전 (예전 기본값 자동 갱신용)
     "mode": "off",
     "markets": ["US", "KR"],       # 동시에 돌릴 시장 (국장 09:00~15:30 · 미장 프리장 포함 저녁~새벽, 시장마다 기록·한도·정지 따로)
     "market": "US",                # (내부용) 지금 처리 중인 시장 — 설정 화면에서는 markets 를 씀
@@ -119,9 +119,9 @@ DEFAULTS = {
     "coin_min_value": 300000000,   #    하루 거래대금 이 원 이상 코인만
     "coin_fee_event_pct": 0.0,     #    🎁 이벤트 수수료(%) — 화면에 '이벤트였다면' 성적으로만 같이 보여 줌 (판단은 기본 수수료로 · 코인원 API 0% 이벤트 2026-12-02부터 30일)
     "coin_live": False,            #    💰 코인 실전 (🪙 화면에서만 켬 · 채팅 불가 · 증명된 가상 전략을 따라 삼)
-    "coin_live_budget_krw": 10000, #       코인 실전에 쓸 최대 원 (계좌에 더 있어도 이 안에서만)
+    "coin_live_budget_krw": 0,     #       코인 실전에 쓸 최대 원 (0 = 계좌 원화 전부 · 현금만, 빌려서 안 삼)
     "coin_live_strat": "auto",     #       따라 할 전략 (auto = 🤖 알아서 · 아니면 전략 ID)
-    "coin_live_max_loss_pct": 5,   #       하루 실전 손해가 예산의 이 % 넘으면 그날은 새로 안 삼
+    "coin_live_max_loss_pct": 0,   #       하루 손해 한도 % (0 = 제한 없음 · 사장님 요청)
     "coin_fee_auto": True,         #    🤖 코인원 키가 있으면 내 실제 수수료를 받아서 알아서 계산 (판단은 max(실제, 기본) · 이벤트 성적은 실제로)
     "coin_exit_sec": 1,            #    ⚡ 코인 보유 정리 확인 간격(초)
     "coin_scan_sec": 15,           #    코인 새 후보 확인 간격(초)
@@ -209,7 +209,7 @@ DEFAULTS = {
 NUMS = {"shadow_count": (2, 1000), "promote_min_trades": (3, 200), "promote_margin_pct": (0, 50), "promote_window_days": (1, 90), "ai_max_per_hour": (0, 600),
         "ai_hold_check_min": (1, 120), "stop_min": (0.5, 20), "stop_max": (1, 30), "limit_min_mult": (0.1, 1), "limit_max_mult": (1, 20), "loss_pct_min": (0.5, 20),
         "loss_pct_max": (1, 50), "mode_down_days": (1, 20), "mode_down_month_pct": (1, 50), "mode_up_trades": (3, 100),
-        "loss_streak_pause": (1, 20), "pause_min": (5, 600), "monthly_target_pct": (1, 100), "coin_min_value": (0, 1e13), "coin_fee_pct": (0, 2), "coin_fee_event_pct": (0, 2), "coin_exit_sec": (1, 60), "coin_live_budget_krw": (5500, 1e8), "coin_live_max_loss_pct": (1, 50), "coin_scan_sec": (10, 600), "pick_count": (1, 100), "max_total_krw": (10000, 1e10), "max_order_krw": (0, 1e10), "max_position_krw": (0, 1e10),
+        "loss_streak_pause": (1, 20), "pause_min": (5, 600), "monthly_target_pct": (1, 100), "coin_min_value": (0, 1e13), "coin_fee_pct": (0, 2), "coin_fee_event_pct": (0, 2), "coin_exit_sec": (1, 60), "coin_live_budget_krw": (0, 1e10), "coin_live_max_loss_pct": (0, 50), "coin_scan_sec": (10, 600), "pick_count": (1, 100), "max_total_krw": (10000, 1e10), "max_order_krw": (0, 1e10), "max_position_krw": (0, 1e10),
         "max_orders_per_day": (1, 100), "max_daily_loss_pct": (0.5, 50), "max_daily_loss_krw": (1000, 1e10),
         "stop_loss_pct": (0.5, 50), "take_profit_pct": (0.5, 500), "trail_pct": (0.5, 50), "trail_wide_after_pct": (1, 200), "trail_wide_pct": (0.5, 50), "surge_min_change_pct": (1, 100),
         "surge_max_change_pct": (2, 500), "surge_volume_ratio": (1, 50), "pre_volume_ratio": (0.01, 5), "min_trading_value_krw": (0, 1e13), "us_min_price": (0.1, 100),
@@ -372,7 +372,12 @@ def config() -> dict:
     if int(c.get("v", 1)) < 11:   # 🪙 코인원 수수료 안내: Open API 기본 0.02% (이벤트 0%) → 0.02% 로
         if c.get("coin_fee_pct") in (0.2, 0.01, None):
             out["coin_fee_pct"] = 0.02
-    out["v"] = 11
+    if int(c.get("v", 1)) < 12:   # 💰🪙 코인 실전 제한 풀기 (사장님 요청): 예산 1만 → 원화 전부 · 하루 손해 한도 끔
+        if c.get("coin_live_budget_krw") == 10000:
+            out["coin_live_budget_krw"] = 0
+        if c.get("coin_live_max_loss_pct") == 5:
+            out["coin_live_max_loss_pct"] = 0
+    out["v"] = 12
     return out
 
 
@@ -448,7 +453,7 @@ def save_config(new: dict, _by_auto: bool = False, _revert: bool = False) -> dic
     if "coin_live_strat" in new:
         from . import coin as _coin
         v = str(new["coin_live_strat"] or "auto").strip()
-        if v != "auto" and v not in {x["id"] for x in _coin.STRATS}:
+        if v != "auto" and v not in {x["id"] for x in _coin.all_strats()}:
             errors.append("코인 실전 전략은 auto 나 전략 ID")
         else:
             c["coin_live_strat"] = v
