@@ -154,6 +154,9 @@ class _Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+COIN_KEYS = ("coin_on", "coin_min_value", "coin_fee_pct", "coin_fee_event_pct")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "CompanyAI/1.0"
 
@@ -335,6 +338,13 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/" or path == "/index.html":
             return self._static("index.html", "text/html; charset=utf-8")
+        if path == "/api/coin":   # 🪙 코인 화면 (가상 매매 · % 만)
+            from . import coin
+            try:
+                c = at.config()
+                return self._json({**coin.detail(), "config": {k: c.get(k) for k in COIN_KEYS}})
+            except Exception as e:
+                return self._json({"rows": [], "error": f"{type(e).__name__}: {e}"})
         if path == "/api/ai-list":   # ☑️ 채팅 위 '대화 상대' 체크칸
             from . import ai_ask
             try:
@@ -452,6 +462,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/autotrade/"):   # 시장별 동작은 body.market 기준
             with at.in_market(body.get("market") if isinstance(body, dict) else None):
                 return self._autotrade_post(path, body)
+        if path == "/api/coin/config":   # 🪙 코인 설정만 저장 (다른 설정은 안 건드림)
+            return self._json(at.save_config({k: v for k, v in (body or {}).items() if k in COIN_KEYS}))
         if path == "/api/improve/new":
             req = str(body.get("request", "")).strip()
             return self._json(im.create(req, "", "사장님") if req else {"error": "무엇을 바꿀지 적어 주세요"})

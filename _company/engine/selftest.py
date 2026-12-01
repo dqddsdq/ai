@@ -826,6 +826,9 @@ def 코인은_가상만_불리하게_체결():
             v = coin.load()["strats"]["M3"]
             assert not v["pos"] and v["trades"][-1]["why"] == "손절" and v["trades"][-1]["ret"] < -2.5, v["trades"][-1:]
             assert v["cool"].get("aaa", 0) > time.time(), "손해 본 코인 30분 재진입 금지"
+            obf = coin.ob_features({"bids": [(99, 10), (98, 10), (97, 500), (96, 10), (95, 10)],
+                                    "asks": [(101, 10), (102, 10), (103, 400), (104, 10), (105, 10)]}, 0)
+            assert obf["wall_up"] == 3.0 and obf["wall_down"] == -3.0 and 0.5 < obf["ob_imb"] < 0.6, obf
         finally:
             coin._file, coin.tickers, coin.candles = o
 

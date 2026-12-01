@@ -52,6 +52,11 @@ STRATS = [
     {"id": "S2", "name": "잦은 매매 +0.6%", "ret5": 0.3, "vol": 1.5, "max_spread": 0.12, "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8},
     {"id": "S3", "name": "잦은 매매 +0.8%", "ret5": 0.5, "vol": 2.0, "max_spread": 0.12, "tp": 0.8, "sl": 0.6, "trail": 9.0, "hold": 20, "time_min": 10},
     {"id": "S4", "name": "잦은 매매 +1.0%", "ret5": 0.5, "vol": 2.0, "max_spread": 0.12, "tp": 1.0, "sl": 0.8, "trail": 9.0, "hold": 30, "time_min": 15},
+    # 📚 호가창: 매수 물량이 매도보다 두꺼울 때(불균형)만 · 익절은 위쪽 매도벽 바로 앞 (벽이 없으면 기본 익절)
+    {"id": "O1", "name": "호가 불균형", "ob_imb": 0.65, "ret5": 0.1, "max_spread": 0.12, "tp": 0.8, "tp_wall": 1.2, "sl": 0.5, "trail": 9.0,
+     "hold": 20, "time_min": 8},
+    {"id": "O2", "name": "호가 불균형 강하게", "ob_imb": 0.75, "ret5": 0.2, "max_spread": 0.12, "tp": 1.2, "tp_wall": 2.0, "sl": 0.8, "trail": 9.0,
+     "hold": 30, "time_min": 12},
     {"id": "R1", "name": "🎲 잦은 매매 대조군", "rand": 0.2, "max_spread": 0.12, "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8},
 ]
 
@@ -97,6 +102,31 @@ def candles(coin: str, n: int = 60) -> list[dict]:
                     "v": float(c.get("quote_volume") or 0)} for c in cs), key=lambda c: c["t"])
 
 
+def orderbook(coin: str, size: int = 15) -> dict:
+    d = _get(f"/orderbook/KRW/{coin.upper()}?size={size}")
+    f = lambda xs: [(float(x["price"]), float(x["qty"])) for x in xs or []]   # noqa: E731
+    return {"bids": f(d.get("bids")), "asks": f(d.get("asks"))}
+
+
+def ob_features(ob: dict, last: float) -> dict:
+    """📚 호가창 숫자: 위아래 5호가 물량 불균형(매수 비중 0~1) · 위쪽 매도벽까지 거리(%) · 아래쪽 매수벽까지 거리(%)
+    (벽 = 그 쪽 15호가 금액 중앙값의 4배↑ 인 칸)"""
+    bids, asks = ob.get("bids") or [], ob.get("asks") or []
+    if not bids or not asks:
+        return {}
+    last = (bids[0][0] + asks[0][0]) / 2   # 기준은 호가창 가운데 값 (마지막 체결가가 늦을 수 있어서)
+    bv5 = sum(p * q for p, q in bids[:5]); av5 = sum(p * q for p, q in asks[:5])
+    out = {"ob_imb": round(bv5 / (bv5 + av5), 3) if bv5 + av5 else 0.5}
+    for side, rows, key in (("ask", asks, "wall_up"), ("bid", bids, "wall_down")):
+        vals = [p * q for p, q in rows]
+        if len(vals) >= 5:
+            med = st.median(vals)
+            hit = next((p for p, q in rows if p * q >= med * 4), None)
+            if hit:
+                out[key] = round((hit / last - 1) * 100, 3)
+    return out
+
+
 def features(coin: str, tk: dict, bars: list[dict]) -> dict | None:
     if len(bars) < 40 or not tk.get("last"):
         return None
@@ -116,6 +146,8 @@ def _wants(s: dict, f: dict, rnd: random.Random) -> bool:
         return False
     if s.get("rand") is not None:
         return rnd.random() < s["rand"]
+    if s.get("ob_imb") is not None:
+        return float(f.get("ob_imb") or 0) >= s["ob_imb"] and f["ret5"] >= s["ret5"]
     if s.get("majors"):
         return f["coin"] in s["majors"] and f["ret30"] >= s["ret30"]
     if s.get("pull"):
@@ -159,7 +191,7 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
                 peak = (p["hi"] / p["px"] - 1) * 100
                 drop = (bid / p["hi"] - 1) * 100
                 mins = (now - p["t"]) / 60
-                why = ("익절" if r >= s["tp"] else "손절" if r <= -s["sl"] else
+                why = ("익절" if r >= float(p.get("tp") or s["tp"]) else "손절" if r <= -s["sl"] else
                        "수익 지키기" if peak >= s["trail"] and drop <= -s["trail"] else
                        "시간 손절" if mins >= s["time_min"] and peak < 0.5 else "최대 보유" if mins >= s["hold"] else "")
                 if why:
@@ -194,6 +226,10 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
         except Exception:
             f = None
         if f:
+            try:   # 📚 호가창 (실패해도 다른 전략은 그대로)
+                f.update(ob_features(orderbook(coin), tk[coin]["last"]))
+            except Exception:
+                pass
             feats[coin] = f
         time.sleep(0.05)
     _cache["feats"] = feats
@@ -211,7 +247,10 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
                 cost = min(per, v["cash"])
                 qty = cost * (1 - fee) / ask
                 v["cash"] -= cost
-                v["pos"][coin] = {"px": cost / qty, "qty": qty, "cost": cost, "t": now, "at": _now(), "hi": cost / qty, "f": f}
+                pos_ = {"px": cost / qty, "qty": qty, "cost": cost, "t": now, "at": _now(), "hi": cost / qty, "f": f}
+                if s.get("tp_wall") and isinstance(f.get("wall_up"), (int, float)) and f["wall_up"] > 0.3:   # 매도벽 바로 앞에서 익절
+                    pos_["tp"] = round(min(s["tp_wall"], f["wall_up"] - 0.05), 3)
+                v["pos"][coin] = pos_
                 out.append(f"🪙 {s['name']} {coin.upper()} 가상 매수 (5분 {f['ret5']:+.1f}% · 거래량 {f['vol']:.1f}배)")
         for v in d["strats"].values():   # 끝난 재진입 금지는 지움
             v["cool"] = {k: t for k, t in v["cool"].items() if t > now}
@@ -239,11 +278,30 @@ def overview() -> dict:
         rows.append({"id": s["id"], "name": s["name"], "held": len(v["pos"]), **st_,
                      "rule": f"익절 {s['tp']:g}% · 손절 {s['sl']:g}% · 최대 {s['hold']}분"})
     by_id = {r["id"]: r for r in rows}
-    for r in rows:   # 잦은 매매(S) 는 잦은 매매 대조군(R1) 과, 나머지는 R0 과 비교
-        ctrl = by_id.get("R1" if r["id"].startswith("S") else "R0", {})
+    for r in rows:   # 잦은 매매(S)·호가(O) 는 잦은 매매 대조군(R1) 과, 나머지는 R0 과 비교
+        ctrl = by_id.get("R1" if r["id"][0] in "SO" else "R0", {})
         r["edge"] = round(r["avg"] - ctrl["avg"], 2) if r.get("n", 0) >= 5 and ctrl.get("n", 0) >= 5 and r["id"] not in ("R0", "R1") else None
     rows.sort(key=lambda r: (-(r.get("n", 0) >= 5), -(r.get("avg") or -99)))
     return {"rows": rows, "t": d.get("t", ""), "candidates": len(_cache.get("feats") or {})}
+
+
+def detail() -> dict:
+    """🪙 코인 화면용: 전략 성적 + 지금 보유(전략·코인·지난 분·지금 수익률) + 최근 거래 (% 만)"""
+    d = load()
+    tk = _cache.get("tickers") or {}
+    names = {s["id"]: s["name"] for s in STRATS}
+    now = time.time()
+    pos, recent = [], []
+    for sid, v in d["strats"].items():
+        for coin_, p in v["pos"].items():
+            bid = float((tk.get(coin_) or {}).get("bid") or 0)
+            pos.append({"strat": names.get(sid, sid), "coin": coin_.upper(), "mins": round((now - p["t"]) / 60),
+                        "ret": round((bid * (1 - SLIP / 100) / p["px"] - 1) * 100, 2) if bid else None, "tp": p.get("tp")})
+        for t in v["trades"][-40:]:
+            recent.append({"strat": names.get(sid, sid), "coin": t["coin"].upper(), "ret": t["ret"], "ret_ev": t.get("ret_ev"),
+                           "why": t.get("why"), "mins": t.get("mins"), "out": t.get("out", "")})
+    recent.sort(key=lambda x: x["out"], reverse=True)
+    return {**overview(), "positions": sorted(pos, key=lambda x: x["mins"]), "recent": recent[:30]}
 
 
 def text() -> str:
