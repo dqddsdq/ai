@@ -337,6 +337,7 @@ def _stats(ts: list[dict]) -> dict:
 
 # ── 확률 추정 (비슷한 조건의 지난 거래로 승률·기대 수익) ──
 SHADOW_W = 0.5           # '현재' 그림자 조합 거래의 가중치 (실전 거래는 1)
+AGE_HALF_DAYS, AGE_MIN_W = 21, 0.2   # 우리 거래 무게: 21일마다 절반 · 최소 0.2
 CHANGE_EDGES = [0, 8, 12, 20, 1e9]
 RATIO_EDGES = [0, 3, 5, 10, 1e9]
 PRE_RATIO_EDGES = [0, 0.3, 0.6, 1.5, 1e9]
@@ -377,7 +378,24 @@ def estimate(features: dict, cfg: dict) -> dict:
     with _lock:   # 같은 시장·같은 종류(단타/스윙) 거래만 기준으로
         ts = [t for t in _load()["trades"] if t["closed"] and _tm(t) == f0["mkt"] and _ts(t) == f0["style"]
               and t.get("exit_kind") != "외부 정리"][-200:]   # 직접 판 것(값 추정)은 학습에서 뺌
-    rows = [(t, 1.0) for t in ts]
+    # ⏳ 오래된 우리 거래는 덜 침 (규칙이 바뀌어 왔으니 최근이 더 지금 모습) — 21일마다 절반, 최소 0.2
+    def _age_w(t):
+        try:
+            age = (datetime.now(KST) - datetime.strptime(str(t.get("day", ""))[:10], "%Y-%m-%d").replace(tzinfo=KST)).days
+        except ValueError:
+            return 1.0
+        return max(AGE_MIN_W, 0.5 ** (max(0, age) / AGE_HALF_DAYS))
+    rows = [(t, _age_w(t)) for t in ts]
+    hist_ids: set = set()
+    if f0["style"] == "surge":   # 📚 과거 시장 표본 (거래 많은 종목의 과거 급등일 · 지금 매도 규칙으로 시뮬레이션) · 가중치 0.3
+        try:
+            from . import histsample as hs
+            seen_ = {(t.get("sym"), t.get("day")) for t in ts}
+            hrows = [t for t in hs.load(f0["mkt"]) if (t.get("sym"), t.get("day")) not in seen_]
+            hist_ids = {id(t) for t in hrows}
+            rows += [(t, hs.HIST_W) for t in hrows]
+        except Exception:
+            pass
     try:   # 🧪 실전 규칙과 같은 '현재' 그림자 조합 거래만 가중치 0.5 (실전 일지에 같은 날 같은 종목이 있으면 중복이라 뺌)
         from . import shadow
         seen = {(t.get("sym"), t.get("day")) for t in ts}
@@ -404,7 +422,10 @@ def estimate(features: dict, cfg: dict) -> dict:
     sample = exact if W(exact) >= 5 else (part if W(part) >= 5 else exact)
     n = round(W(sample), 1)
     n = int(n) if float(n).is_integer() else n
-    n_sh = sum(1 for _, w in sample if w < 1)
+    from . import histsample as _hs
+    own_ids = {id(t) for t in ts}
+    n_hist = sum(1 for t, _ in sample if id(t) in hist_ids)
+    n_sh = sum(1 for t, _ in sample if id(t) not in hist_ids and id(t) not in own_ids)
     w = W([(t, w_) for t, w_ in sample if t["pnl_pct"] > 0])
     prior = 4.0
     p = (w + base_p * prior) / (n + prior)
@@ -414,10 +435,12 @@ def estimate(features: dict, cfg: dict) -> dict:
         avg_win = wmean(sw) if sw else avg_win
         avg_loss = wmean(sl) if sl else avg_loss
     ev = p * avg_win + (1 - p) * avg_loss
-    basis = (("같은 조건" if sample is exact else "비슷한 조건") + f" {n}건" + (f"(그림자 {n_sh}건×{SHADOW_W:g} 포함)" if n_sh else "")) \
+    basis = (("같은 조건" if sample is exact else "비슷한 조건") + f" {n}건(가중)" + (f" · 그림자 {n_sh}건×{SHADOW_W:g}" if n_sh else "")
+             + (f" · 과거 시장 {n_hist}건×{_hs.HIST_W:g}" if n_hist else "")) \
         if n else f"기록 없음 → 기본 {base_p * 100:.0f}%"
     lvl = "exact" if sample is exact and W(exact) >= 5 else "part" if sample is part else "exact_few"
-    return {"p": round(p, 3), "n": n, "ev": round(ev, 2), "avg_win": round(avg_win, 2), "avg_loss": round(avg_loss, 2), "basis": basis,
+    n_real = sum(1 for t, _ in sample if id(t) in own_ids)   # 🔒 우리 실제 거래 건수 (실전 증명·확신 집중엔 이것만)
+    return {"p": round(p, 3), "n": n, "n_real": n_real, "ev": round(ev, 2), "avg_win": round(avg_win, 2), "avg_loss": round(avg_loss, 2), "basis": basis,
             "group": group_desc(k, lvl, f0)}
 
 

@@ -731,6 +731,36 @@ def 이기는_구간_지는_구간_손절_체결_점검():
 
 
 @case
+def 기대_수익에_과거_시장_표본과_시간_무게():
+    from . import arena_replay, histsample as hs, shadow
+    from . import backtest as bt
+    from . import tradelearn as tl
+    with tempfile.TemporaryDirectory() as d:
+        o = (hs._file, tl._load, arena_replay._market_events, bt._sim_surge, shadow.base_samples)
+        hs._file = lambda m: Path(d) / f"h_{m}.json"
+        shadow.base_samples = lambda m: []
+        try:
+            bars = [{"t": "2026-01-05T15:00:00+00:00", "o": 10, "c": 10, "h": 10, "l": 10, "v": 1}] * 12
+            arena_replay._market_events = lambda c, m, done, want, log=print: [
+                {"key": f"2026-01-{i:02d}:H{i}:m", "sym": f"H{i}", "day": f"2026-01-{i:02d}", "change": 25, "ratio": 12, "_bars": (bars, bars)}
+                for i in range(1, 21) if f"2026-01-{i:02d}:H{i}:m" not in done][:want]
+            bt._sim_surge = lambda path, entry, params, cfg, sig, m, info=None: 2.0
+            c = {"stop_loss_pct": 3, "take_profit_pct": 10, "fee_us_pct": 0.1}
+            assert "과거 시장 표본" in hs.build(c, "US", None, lambda *a: None)
+            assert len(hs.load("US")) == 20 and abs(hs.load("US")[0]["pnl_pct"] - 1.8) < 1e-6, hs.load("US")[:1]
+            assert hs.build(c, "US", None, lambda *a: None) == "", "같은 날·종목을 또 넣음"
+            assert hs.build({**c, "stop_loss_pct": 2}, "US", None, lambda *a: None) and len(hs.load("US")) == 20, "매도 규칙 바뀌면 새로 만들어야"
+            old = [{"closed": True, "day": "2020-01-01", "sym": f"O{i}", "pnl_pct": -2.0, "mode": "live",
+                    "features": {"mkt": "US", "style": "surge", "change": 25, "ratio": 12, "pre": False}} for i in range(6)]
+            tl._load = lambda: {"trades": old}
+            e = tl.estimate({"mkt": "US", "style": "surge", "change": 25, "ratio": 12, "pre": False}, {})
+            assert e["n_real"] == 6 and e["ev"] > 0, ("오래된 손실 6건(무게 0.2)보다 과거 시장 20건(+1.8%·0.3)이 반영돼야", e)
+            assert "과거 시장 20건" in e["basis"], e["basis"]
+        finally:
+            hs._file, tl._load, arena_replay._market_events, bt._sim_surge, shadow.base_samples = o
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

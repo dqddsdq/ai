@@ -1159,6 +1159,21 @@ def 늦은_진입_구간_이기는_구간_확신_집중(at, picker, tmp):
         arena.spike_minutes = o_spk
 
 
+@case
+def 실전_증명은_실제_거래만_셈(at, picker, tmp):
+    from engine import histsample as hs, store as st_
+    hs._file = lambda m: tmp / f"hist_{m}.json"
+    fresh(at, picker, tmp, live_needs_proof=True, live_quality=False)
+    rows = [{"day": f"2026-01-{1 + i % 28:02d}", "sym": f"H{i}", "pnl_pct": 3.0,
+             "features": {"mkt": "US", "style": "surge", "change": 25, "ratio": 12, "pre": False, "minute": 60}} for i in range(60)]
+    st_.save(hs._file("US"), {"rows": rows})
+    MIN[0] = 60
+    r = at.run_once()
+    assert not posted("BUY"), ("과거 시장 표본만으로 실전 증명 통과", posted("BUY"))
+    assert any("실제 비슷한 거래 0건" in x for x in r["results"]), [x for x in r["results"] if "SURG" in x][:1]
+    st_.save(hs._file("US"), {"rows": []})
+
+
 def main() -> int:
     print("🧪 매매 흐름 시나리오 시험")
     at, picker, tmp, _ = setup()
