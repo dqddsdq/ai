@@ -1,6 +1,7 @@
 """🧠 자체 학습 모델 — Claude 없이 매매 판단 (파이썬 기본 기능만 · 학습 1초 · 판단 0.001초 · 메모리 몇 MB).
 
-- 학습 자료: 끝난 단타 거래(실전+가상) — 살 때 숫자(상승률·거래량 배수·프리장·장 시작 뒤 분·점수·공시 여부) → 이겼나(수수료 뺀 수익 > 0)
+- 학습 자료: 끝난 단타 거래(실전+가상) — 살 때 숫자(상승률·거래량 배수·프리장·장 시작 뒤 분·점수·공시 여부
+  + 고점 위치·VWAP·5분선 거리·눌림 폭·연속 상승 봉·호가 스프레드·지수 등락·거래량 추세) → 이겼나(수수료 뺀 수익 > 0)
 - 모델: 로지스틱 회귀 (구간 나눈 값 + 원래 값 · L2 규제) → 이길 확률 p · 기대 수익 = p×평균 이익 + (1−p)×평균 손실
 - 검증(운 거르기, 걸어가며 시험): 시간 순서로 세 번 — 앞부분으로 배우고 바로 뒤(처음 보는 거래)로 시험 (50→65% · 65→80% · 80→100%)
   ① 세 번 모두 모델이 '산다'고 한 거래 평균이 그 구간 전체보다 나아야 하고
@@ -34,7 +35,12 @@ LABELS = {"change": "오늘 상승률", "ratio": "거래량 배수", "pre": "프
           "news_yes": "공시·뉴스 있음", "news_none": "이유 모를 급등",
           "chg_lo": "상승률 ~15%", "chg_mid": "상승률 15~30%", "chg_hi": "상승률 30%↑",
           "rt_lo": "거래량 ~3배", "rt_mid": "거래량 3~10배", "rt_hi": "거래량 10배↑",
-          "early": "장 초반 30분", "late": "장 시작 2시간 뒤"}
+          "early": "장 초반 30분", "late": "장 시작 2시간 뒤",
+          "from_high": "오늘 고점 대비 위치", "range_pos": "오늘 범위 안 위치", "rb_vwap_gap": "VWAP 거리", "rb_ma5_gap": "5분선 거리",
+          "rb_pullback": "눌림 폭", "rb_from_low": "바닥 대비", "rb_up_bars": "연속 상승 봉", "spread_pct": "호가 스프레드",
+          "regime_idx": "지수 오늘 등락", "vtrend_r": "거래량 추세"}
+# 🆕 사는 순간 추가 숫자 — 없으면(예전 기록·확인 못 함) 학습 평균으로 채움 → 예전 기록도 같이 씀
+EXTRA = ("from_high", "range_pos", "rb_vwap_gap", "rb_ma5_gap", "rb_pullback", "rb_from_low", "rb_up_bars", "spread_pct", "regime_idx", "vtrend_r")
 
 
 def _file(m: str):
@@ -59,7 +65,8 @@ def feats(f: dict, minutes=None) -> dict:
             "score": _num(f.get("score")), "news_yes": 1.0 if nw == "있음" else 0.0, "news_none": 1.0 if nw == "없음" else 0.0,
             "chg_lo": 1.0 if ch < 15 else 0.0, "chg_mid": 1.0 if 15 <= ch < 30 else 0.0, "chg_hi": 1.0 if ch >= 30 else 0.0,
             "rt_lo": 1.0 if rt < 3 else 0.0, "rt_mid": 1.0 if 3 <= rt < 10 else 0.0, "rt_hi": 1.0 if rt >= 10 else 0.0,
-            "early": 1.0 if (not pre and mn < 30) else 0.0, "late": 1.0 if (not pre and mn >= 120) else 0.0}
+            "early": 1.0 if (not pre and mn < 30) else 0.0, "late": 1.0 if (not pre and mn >= 120) else 0.0,
+            **{k: (_num(f.get(k)) if isinstance(f.get(k), (int, float)) and not isinstance(f.get(k), bool) else None) for k in EXTRA}}
 
 
 def _rows(market: str, days: int = 180) -> list[dict]:
@@ -77,9 +84,11 @@ def _sig(z: float) -> float:
 
 def _fit(rows: list[dict]) -> dict:
     keys = sorted(rows[0]["x"])
-    mu = {k: st.fmean(r["x"][k] for r in rows) for k in keys}
-    sd = {k: (st.pstdev([r["x"][k] for r in rows]) or 1.0) for k in keys}
-    cols = [[(r["x"][k] - mu[k]) / sd[k] for r in rows] for k in keys]   # 열 단위 (빠르게)
+    have = {k: [r["x"][k] for r in rows if r["x"].get(k) is not None] for k in keys}
+    keys = [k for k in keys if len(have[k]) >= max(10, len(rows) // 5)]   # 기록이 20%↑ 있는 숫자만
+    mu = {k: st.fmean(have[k]) for k in keys}
+    sd = {k: (st.pstdev(have[k]) or 1.0) for k in keys}
+    cols = [[((r["x"][k] if r["x"].get(k) is not None else mu[k]) - mu[k]) / sd[k] for r in rows] for k in keys]   # 열 단위 (빠르게) · 없으면 평균(0)
     Y = [r["y"] for r in rows]
     n, m = len(Y), len(keys)
     w, b = [0.0] * m, math.log((sum(Y) + 1) / (n - sum(Y) + 1))
@@ -98,8 +107,13 @@ def _fit(rows: list[dict]) -> dict:
             "avg_win": st.fmean(wins) if wins else 2.0, "avg_loss": st.fmean(loss) if loss else -2.0}
 
 
+def _z(model: dict, x: dict, k: str) -> float:
+    v = x.get(k)
+    return 0.0 if v is None else (v - model["mu"][k]) / model["sd"][k]
+
+
 def _p(model: dict, x: dict) -> float:
-    return _sig(model["b"] + sum(model["w"][k] * (x.get(k, model["mu"][k]) - model["mu"][k]) / model["sd"][k] for k in model["keys"]))
+    return _sig(model["b"] + sum(model["w"][k] * _z(model, x, k) for k in model["keys"]))
 
 
 def _ev(model: dict, p: float) -> float:
@@ -148,9 +162,9 @@ def train(market: str) -> str:
         out.update(test_n=len(all_all), logloss=round(ll, 4), logloss_base=round(ll0, 4), picked_n=len(picked_all),
                    picked_avg=round(pk_avg, 2), all_avg=round(all_avg, 2), folds_ok=folds_ok)
         out["usable"] = (folds_ok == len(FOLDS) and ll <= ll0 and len(picked_all) >= MIN_PICKED
-                         and diff > EDGE_NEED and sep > 2 * se)
+                         and diff > EDGE_NEED and sep > 2.3 * se)
         out["why"] = (f"처음 보는 거래로 {len(FOLDS)}번 시험({folds_ok}번 통과): 모델이 고른 {len(picked_all)}건 평균 {pk_avg:+.2f}% vs "
-                      f"전체 {all_avg:+.2f}% · 안 고른 {len(skip_all)}건 {sk_avg:+.2f}% (고른−안 고른 {sep:+.2f}%p · 우연 범위 ±{2 * se:.2f}%p) · 확률 오차 {ll:.3f} (그냥 평균이면 {ll0:.3f})")
+                      f"전체 {all_avg:+.2f}% · 안 고른 {len(skip_all)}건 {sk_avg:+.2f}% (고른−안 고른 {sep:+.2f}%p · 우연 범위 ±{2.3 * se:.2f}%p) · 확률 오차 {ll:.3f} (그냥 평균이면 {ll0:.3f})")
         if out["usable"]:
             out["model"] = _fit(rows)   # 통과하면 전체 기록으로 다시 배워서 씀
     with _lock:
@@ -172,14 +186,15 @@ def predict(market: str, f: dict, minutes=None) -> dict | None:
         return None
     x = feats(f, minutes)
     p = _p(m, x)
-    contrib = sorted(((m["w"][k] * (x[k] - m["mu"][k]) / m["sd"][k], k) for k in m["keys"]), key=lambda t: -abs(t[0]))[:3]
+    contrib = sorted(((m["w"][k] * _z(m, x, k), k) for k in m["keys"]), key=lambda t: -abs(t[0]))[:3]
     why = " · ".join(f"{LABELS.get(k, k)}({'+' if c_ > 0 else '−'})" for c_, k in contrib if abs(c_) >= 0.05)
     return {"p": round(p, 3), "ev": round(_ev(m, p), 2), "why": why}
 
 
-def decide(market: str, cd: dict, minutes=None):
-    """실전 엔진 매수 판단 (Claude 대신): (살지, 금액 배수 0.25~1, 이유, '') · 모델 못 쓰면 None (규칙대로)"""
-    r = predict(market, (cd or {}).get("features") or {}, minutes)
+def decide(market: str, cd: dict, minutes=None, extra: dict | None = None):
+    """실전 엔진 매수 판단 (Claude 대신): (살지, 금액 배수 0.25~1, 이유, '') · 모델 못 쓰면 None (규칙대로)
+    extra: 사는 순간 추가 숫자 (반등·고점 위치·스프레드·지수·거래량 추세)"""
+    r = predict(market, {**((cd or {}).get("features") or {}), **(extra or {})}, minutes)
     if not r:
         return None
     ok = r["ev"] > 0 and r["p"] >= 0.35

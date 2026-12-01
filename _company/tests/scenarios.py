@@ -996,6 +996,44 @@ def 손해_보고_판_종목은_그날_다시_안_삼(at, picker, tmp):
     assert not [b for p, b in S["posts"][n0:] if b.get("side") == "BUY" and b.get("symbol") == sym], "손해 본 종목을 그날 다시 삼"
 
 
+@case
+def 국장_호가_단위_수수료_세금_원화_손익(at, picker, tmp):
+    fresh(at, picker, tmp)
+    from engine import toss
+    # 호가 단위 (2023~ 코스피·코스닥 공통): 사는 건 내림 · 파는 건 올림
+    for px_, side, want in ((1999.7, "BUY", "1999"), (4999, "SELL", "5000"), (4997, "BUY", "4995"), (15347, "BUY", "15340"), (15341, "SELL", "15350"),
+                            (49990, "BUY", "49950"), (123456, "BUY", "123400"), (123401, "SELL", "123500"), (499999, "BUY", "499500"),
+                            (777777, "SELL", "778000")):
+        got = toss.order_price("123456", px_, side)
+        assert got == want, ("국장 호가 단위", px_, side, got, want)
+    # 체결 → 원화 손익 (환율 안 곱함) · 수수료 0.015% 양쪽 + 매도 세금
+    sym = "123456"
+    U[sym] = (10000.0, 1.0, 1)
+    c = at.config()
+    S["orders"] += [{"orderId": "krb", "symbol": sym, "side": "BUY", "quantity": "10", "price": "10000", "status": "FILLED",
+                     "orderedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "execution": {"filledQuantity": "10", "averageFilledPrice": "10000"}},
+                    {"orderId": "krs", "symbol": sym, "side": "SELL", "quantity": "10", "price": "11000", "status": "FILLED",
+                     "orderedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "execution": {"filledQuantity": "10", "averageFilledPrice": "11000"}}]
+    st_ = at.state()
+    st_["orders"].append({"t": "", "symbol": sym, "side": "BUY", "qty": 10, "price": 10000.0, "mode": "live", "order_id": "krb",
+                          "features": {"style": "surge", "mkt": "KR"}, "reason": "시험", "quote": 10000.0})
+    at._save(st_)
+    r0 = float(at.state().get("realized_today", 0))
+    at._reconcile(1400.0)
+    assert abs(float(at.state()["bot_pos"][sym]["qty"]) - 10) < 1e-9
+    st_ = at.state()
+    st_["orders"].append({"t": "", "symbol": sym, "side": "SELL", "qty": 10, "price": 11000.0, "mode": "live", "order_id": "krs",
+                          "features": {"style": "surge", "mkt": "KR"}, "reason": "익절 시험", "quote": 11000.0})
+    at._save(st_)
+    at._reconcile(1400.0)
+    gain = float(at.state().get("realized_today", 0)) - r0
+    fee, tax = float(c["fee_kr_pct"]) / 100, float(c["tax_kr_pct"]) / 100
+    want = (11000 * (1 - fee - tax) - 10000 * (1 + fee)) * 10
+    assert abs(gain - want) < 1, ("국장 손익은 원화 그대로 (환율 안 곱함) · 수수료·세금 포함", gain, want)
+    assert sym not in at.state()["bot_pos"], "다 판 뒤 장부에 남음"
+    U.pop(sym, None)
+
+
 def main() -> int:
     print("🧪 매매 흐름 시나리오 시험")
     at, picker, tmp, _ = setup()

@@ -669,6 +669,42 @@ def 자체_모델은_처음_보는_거래로_통과해야_씀():
 
 
 @case
+def 매수_지정가_여유_자동_조절과_두번째_백업():
+    import os as _os
+    from . import extras
+    from . import autotrade as at
+    from . import tradelearn as tl
+    o = (at.save_config, tl._load)
+    saved = []
+    at.save_config = lambda new, _by_auto=False, _revert=False: (saved.append(new), {"ok": True})[1]
+    try:
+        tl._load = lambda: {"watch": {"US:2099-01-05": {f"M{i}": {"max": 11.0} for i in range(10)}}}
+        miss = [{"mode": "live", "side": "BUY", "final": True, "symbol": f"M{i}", "price": 10.0, "counted": 0, "t": "01-05 10:00:00",
+                 "features": {"style": "surge"}} for i in range(5)]
+        got = [{"mode": "live", "side": "BUY", "final": True, "symbol": f"F{i}", "price": 10.0, "counted": 1, "fill": 10.05, "quote": 10.0,
+                "t": "01-05 10:00:00", "features": {"style": "surge"}} for i in range(6)]
+        assert extras.tune_limit_slip({"limit_slip_pct": 0.5}, {"orders": miss + got}, "US") and saved[-1] == {"limit_slip_pct": 0.6}, saved
+        saved.clear()
+        cheap = [{**g, "fill": 10.002, "symbol": f"C{i}"} for i, g in enumerate(got * 2)]
+        assert extras.tune_limit_slip({"limit_slip_pct": 0.5}, {"orders": cheap}, "US") and saved[-1] == {"limit_slip_pct": 0.4}, saved
+        saved.clear()
+        assert not extras.tune_limit_slip({"limit_slip_pct": 0.5}, {"orders": got[:5]}, "US") and not saved, "10건 미만인데 바꿈"
+    finally:
+        at.save_config, tl._load = o
+    with tempfile.TemporaryDirectory() as d:
+        old = _os.environ.get("OneDrive")
+        _os.environ["OneDrive"] = d
+        try:
+            ex = extras.backup_extra_dirs({"backup_dir": str(Path(d) / "a"), "backup_dir2": str(Path(d) / "usb")})
+            assert Path(d) / "usb" in ex and Path(d) / "자동매매_백업" in ex, ex
+        finally:
+            if old is None:
+                _os.environ.pop("OneDrive", None)
+            else:
+                _os.environ["OneDrive"] = old
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

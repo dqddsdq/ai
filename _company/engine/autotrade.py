@@ -160,7 +160,7 @@ DEFAULTS = {
     "regime_stop_pct": 3,          #    -이 % 이하면 급등주 새로 안 삼
     "tod_filter": True,            # 🕐 최근 30일 계속 지는 시간대(10건↑·승률 35%↓·평균 마이너스)엔 급등주 안 삼
     "max_per_sector": 3,           # 🧺 같은 업종 동시 보유 최대 (0 = 안 봄 · 토스가 업종을 알려줄 때만)
-    "backup_on": True, "backup_dir": "",   # 💾 하루 한 번 학습·계좌 기록 백업 (비우면 문서\자동매매_백업)
+    "backup_on": True, "backup_dir": "", "backup_dir2": "",   # 💾 하루 한 번 학습·계좌 기록 백업 (비우면 문서\자동매매_백업)
     "weekend_study": True,         # 📚 토요일 오전: 긴 백테스트·과거 급등 패턴·놓친 종목·그림자 정리·주간 AI 복기
     "weekly_report": True, "tomorrow_plan": True,   # 📊 주간 성적표 · 🗓️ 장 마감 뒤 내일 계획 (텔레그램)
     "improve_effect_check": True,  # 🛠️ 매매 코드 자동 개선 뒤 10건↑ 성적이 나빠지면 자동 되돌림
@@ -424,8 +424,9 @@ def save_config(new: dict, _by_auto: bool = False, _revert: bool = False) -> dic
         if k in new:
             v = new[k]
             c[k] = v.strip().lower() in ("1", "true", "on", "yes", "켜기", "예") if isinstance(v, str) else bool(v)
-    if "backup_dir" in new:   # 글자 설정
-        c["backup_dir"] = str(new["backup_dir"] or "").strip()[:300]
+    for k_ in ("backup_dir", "backup_dir2"):   # 글자 설정
+        if k_ in new:
+            c[k_] = str(new[k_] or "").strip()[:300]
     if errors:
         return {"ok": False, "message": " · ".join(errors)}
     c.pop("market", None)
@@ -2200,7 +2201,12 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                     dec = _ai_async(("buy", market, sym), _ai_decide_buy, sym, cands[sym], price, c)
                 else:   # 🧠 자체 모델 (바로 · 모델을 아직 못 쓰면 None → 규칙대로)
                     try:
-                        dec = selfmodel.decide(market, cands[sym], minutes)
+                        ex_ = {**chase_m, "spread_pct": cands[sym].get("spread_pct"), "regime_idx": _regime_tag(market, c)[1]}
+                        try:
+                            ex_.update(vol_trend(sym))
+                        except Exception:
+                            pass
+                        dec = selfmodel.decide(market, cands[sym], minutes, ex_)
                     except Exception:
                         dec = None
                 if dec == "PENDING":
@@ -2243,6 +2249,8 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 if not ok:
                     event("AI 반대", f"{sym} 매수 보류 — {why2}", symbol=sym); results.append(f"{sym}: AI 반대 — {why2}"); continue
             feat = dict(cands[sym]["features"])
+            if isinstance(cands[sym].get("spread_pct"), (int, float)):
+                feat["spread_pct"] = round(float(cands[sym]["spread_pct"]), 3)   # 🧠 자체 모델 학습용
             if market == "US":
                 feat["fx"] = round(fx, 2)   # 환율 효과 계산용
             if style == "swing":   # 📚 스윙 진입 조건 기록 (기록용 · 이미 판단 끝난 뒤라 매수엔 영향 없음)
@@ -2641,6 +2649,9 @@ def _review_job(day: str, c: dict, mode_key: str) -> None:
             m2 = extras.calibrate_slip(config(), state(), _log_fn)
         if m2:
             event("자동 조정", m2)
+        m3 = extras.tune_limit_slip(config(), dict(state()), c["market"], _log_fn)   # 🎯 매수 지정가 여유 자동 조절
+        if m3:
+            event("판단 점검", m3)
     except Exception as e:
         event("오류", f"규칙 변경 확인 실패: {type(e).__name__}: {e}")
     try:   # 📋 제안 현황 하루 요약 (대기·적용·바꾼 뒤 성적 · 텔레그램만, 읽기 전용)

@@ -659,7 +659,9 @@ pre.result { background: var(--code-bg); border-radius: 10px; padding: 12px 14px
           <label>📉 지수 오늘 -몇 % 이하면 급등주 안 삼<input id="t-regime_stop_pct" type="number" step="0.1"></label>
           <label class="toggle"><input type="checkbox" id="t-tod_filter"> 🕐 계속 지는 시간대엔 급등주 안 삼</label>
           <label>🧺 같은 업종 동시 보유 최대 (0 = 안 봄)<input id="t-max_per_sector" type="number"></label>
-          <label class="toggle"><input type="checkbox" id="t-backup_on"> 💾 매일 학습·계좌 기록 백업 (문서\자동매매_백업)</label>
+          <label class="toggle"><input type="checkbox" id="t-backup_on"> 💾 매일 학습·계좌 기록 백업 (문서\자동매매_백업 · OneDrive 가 있으면 거기에도)</label>
+          <label>💾 백업 폴더 (비우면 문서\자동매매_백업)<input id="t-backup_dir" class="field" placeholder="예: D:\자동매매_백업"></label>
+          <label>💾 두 번째 백업 폴더 — USB·외장 디스크 추천 (PC 디스크가 고장 나도 공부가 안 사라지게)<input id="t-backup_dir2" class="field" placeholder="예: E:\자동매매_백업"></label>
           <label class="toggle"><input type="checkbox" id="t-weekly_report"> 📊 주간 성적표 텔레그램</label>
           <label class="toggle"><input type="checkbox" id="t-tomorrow_plan"> 🗓️ 장 마감 뒤 내일 계획 텔레그램</label>
           <label class="toggle"><input type="checkbox" id="t-improve_effect_check"> 🛠️ 매매 코드 자동 개선 뒤 성적이 나빠지면 자동 되돌림</label>
@@ -1643,6 +1645,7 @@ async function renderTrade(fillForm = true) {
     $("#t-symbols").value = c.symbols.join(", ");
     TRADE_NUM.forEach(k => $("#t-" + k).value = c[k]); TRADE_SEL.forEach(k => $("#t-" + k).value = c[k]); TRADE_CHK.forEach(k => $("#t-" + k).checked = !!c[k]);
     $("#t-watchlist").value = (c.watchlist || []).join(", ");
+    $("#t-backup_dir").value = c.backup_dir || ""; $("#t-backup_dir2").value = c.backup_dir2 || "";
     ["US", "KR"].forEach(m => $("#t-mk-" + m).checked = (c.markets || []).includes(m));
   }
   const pk = d.picks || {};
@@ -1972,6 +1975,7 @@ $("#trade-save").onclick = async () => {
   const body = { symbols: $("#t-symbols").value };
   TRADE_NUM.forEach(k => body[k] = $("#t-" + k).value); TRADE_SEL.forEach(k => body[k] = $("#t-" + k).value); TRADE_CHK.forEach(k => body[k] = $("#t-" + k).checked);
   body.watchlist = $("#t-watchlist").value;
+  body.backup_dir = $("#t-backup_dir").value; body.backup_dir2 = $("#t-backup_dir2").value;
   body.markets = ["US", "KR"].filter(m => $("#t-mk-" + m).checked);
   const r = await api("/api/autotrade/config", body); alert(r.ok ? "저장했어요" : r.message); renderTrade();
 };

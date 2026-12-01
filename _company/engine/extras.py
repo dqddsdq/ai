@@ -310,6 +310,26 @@ def backup_dir(c: dict) -> Path:
     return Path(d) if d else Path.home() / "Documents" / "자동매매_백업"
 
 
+def backup_extra_dirs(c: dict) -> list[Path]:
+    """두 번째 보관 위치: 사장님이 정한 폴더(USB 등) + OneDrive 가 있으면 OneDrive\자동매매_백업 (첫 위치와 겹치면 뺌)"""
+    first = backup_dir(c).resolve() if backup_dir(c).exists() else backup_dir(c)
+    out = []
+    d2 = str(c.get("backup_dir2") or "").strip()
+    if d2:
+        out.append(Path(d2))
+    od = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
+    if od and Path(od).exists():
+        out.append(Path(od) / "자동매매_백업")
+    res = []
+    for p in out:
+        try:
+            if p.resolve() != first and str(first).lower() not in (str(p.resolve()).lower(),) and p not in res:
+                res.append(p)
+        except OSError:
+            continue
+    return res
+
+
 def daily_backup(c: dict, log=print) -> str:
     """하루 한 번 _cache 를 zip 으로 (1분봉 보관·임시 작업·토큰 제외) · 14개 보관. Documents 가 OneDrive 면 클라우드에도 올라감"""
     if not c.get("backup_on", True):
@@ -338,8 +358,19 @@ def daily_backup(c: dict, log=print) -> str:
                         pass
         for old in sorted(dest.glob("자동매매_*.zip"))[:-14]:
             old.unlink(missing_ok=True)
+        extra_ok = []
+        for d2 in backup_extra_dirs(c):   # 💾 두 번째 위치에도 (PC 디스크가 고장 나도 공부가 안 사라지게)
+            try:
+                d2.mkdir(parents=True, exist_ok=True)
+                import shutil as _sh
+                _sh.copyfile(out, d2 / out.name)
+                for old in sorted(d2.glob("자동매매_*.zip"))[:-14]:
+                    old.unlink(missing_ok=True)
+                extra_ok.append(str(d2))
+            except OSError as e2:
+                log(f"💾 두 번째 백업 위치 실패 ({d2}): {type(e2).__name__}")
         marker.write_text(day)
-        msg = f"💾 학습·계좌 기록 백업: {out}"
+        msg = f"💾 학습·계좌 기록 백업: {out}" + (f" + {', '.join(extra_ok)}" if extra_ok else " (두 번째 위치 없음 — 설정에서 USB·OneDrive 폴더를 정하면 더 안전)")
         log(msg)
         return msg
     except OSError as e:
@@ -762,6 +793,49 @@ def calibrate_slip(c: dict, s: dict, log=print) -> str:
         log(msg)
         return msg
     return ""
+
+
+def tune_limit_slip(c: dict, s: dict, market: str, log=print) -> str:
+    """🎯 매수 지정가 자동 조절 (limit_slip_pct · 실전 단타 매수 기준, 끝난 주문 10건↑)
+    - 안 채워져서 놓친 비율이 30%↑ 이고, 놓친 종목이 그 뒤 평균 +2%↑ 더 올랐으면 → 지정가 +0.1%p (최대 1.5%)
+    - 95%↑ 채워지는데 실제로 현재가보다 비싸게 산 폭(중앙값)이 지정가 여유의 30% 미만이면 → −0.1%p (최소 0.2%) (괜히 비싸게 내지 않게)"""
+    rs = [o for o in (s.get("orders") or []) if o.get("mode") == "live" and o.get("side") == "BUY" and o.get("final")
+          and (o.get("features") or {}).get("style", "surge") == "surge" and _mk_of(o.get("symbol", "")) == market][-40:]
+    if len(rs) < 10:
+        return ""
+    filled = [o for o in rs if float(o.get("counted") or 0) > 0]
+    missed = [o for o in rs if float(o.get("counted") or 0) <= 0]
+    rate = len(filled) / len(rs)
+    cur = float(c.get("limit_slip_pct", 0.5))
+    with tl._lock:
+        w = tl._load()["watch"]
+    ups = []
+    for o in missed:   # 놓친 뒤 그날 최고가가 낸 값보다 얼마나 더 갔나
+        day = next((k for k in w if k.startswith(f"{market}:") and k.endswith(str(o.get("t", ""))[:5])), None)
+        x = (w.get(day) or {}).get(o.get("symbol")) if day else None
+        if x and o.get("price"):
+            ups.append((float(x.get("max") or 0) / float(o["price"]) - 1) * 100)
+    paid = [(float(o["fill"]) / float(o["quote"]) - 1) * 100 for o in filled if o.get("fill") and o.get("quote")]
+    new = cur
+    why = ""
+    if rate < 0.7 and len(ups) >= 3 and st.median(ups) >= 2:
+        new = round(min(1.5, cur + 0.1), 2)
+        why = f"안 채워진 매수 {len(missed)}/{len(rs)}건이 그 뒤 중앙값 +{st.median(ups):.1f}% 더 감"
+    elif rate >= 0.95 and len(paid) >= 8 and st.median(paid) < cur * 0.3:
+        new = round(max(0.2, cur - 0.1), 2)
+        why = f"매수 {len(filled)}/{len(rs)}건 체결 · 실제로 더 낸 값 중앙값 {st.median(paid):+.2f}% — 여유가 너무 큼"
+    if new == cur:
+        return ""
+    from . import autotrade as at
+    if at.save_config({"limit_slip_pct": new}, _by_auto=True).get("ok"):
+        msg = f"🎯 매수 지정가 여유 {cur:g}% → {new:g}% ({why})"
+        log(msg)
+        return msg
+    return ""
+
+
+def _mk_of(sym: str) -> str:
+    return "KR" if str(sym).isdigit() else "US"
 
 
 # ── 15. 관심 종목 (사장님이 찍은 종목도 급등 조건이 맞으면 후보로) ──
