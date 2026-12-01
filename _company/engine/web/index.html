@@ -1678,6 +1678,7 @@ async function renderTrade(fillForm = true) {
   const co = d.coin || {};
   if ($("#coin-board")) $("#coin-board").innerHTML = (co.rows || []).length ? co.rows.map((r, i) => `<div>${i + 1}. <b>${esc(r.name)}</b> — `
       + (r.n ? `${r.n}건 평균 <b class="${r.avg > 0 ? "ar-up" : r.avg < 0 ? "ar-down" : ""}">${r.avg > 0 ? "+" : ""}${(+r.avg).toFixed(2)}%</b> 승률 ${r.win}%`
+          + (r.avg_ev != null && r.avg_ev !== r.avg ? ` <span class="muted">(이벤트 수수료면 ${r.avg_ev > 0 ? "+" : ""}${(+r.avg_ev).toFixed(2)}%)</span>` : "")
           + (r.edge != null ? ` · 대조군 대비 ${r.edge > 0 ? "+" : ""}${(+r.edge).toFixed(2)}%p` : "") : `<span class="muted">아직 끝난 거래 없음</span>`)
       + ` · 보유 ${r.held} <span class="muted">(${esc(r.rule)})</span></div>`).join("") + (co.t ? `<div class="muted">마지막 확인 ${esc(co.t)} · 후보 ${co.candidates || 0}개</div>` : "")
     : "<span class='muted'>앱이 켜지면 바로 시작해요 (설정에서 끌 수 있어요)</span>";

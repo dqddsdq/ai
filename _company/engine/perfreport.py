@@ -147,7 +147,7 @@ def write_coin() -> str:
     ov = coin.overview()
     d = coin.load()
     rep = {"market": "COIN", "generated": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "paper_only": True,
-           "strats": [{k: r.get(k) for k in ("id", "name", "rule", "n", "avg", "win", "front", "back", "sum", "edge", "held")} for r in ov["rows"]]}
+           "strats": [{k: r.get(k) for k in ("id", "name", "rule", "n", "avg", "avg_ev", "win", "front", "back", "sum", "edge", "held")} for r in ov["rows"]]}
     by_why: dict = {}
     for v in d["strats"].values():
         for t in v["trades"][-300:]:

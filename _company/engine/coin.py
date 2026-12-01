@@ -166,8 +166,10 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
                     gross = p["qty"] * bid * (1 - fee)
                     ret = (gross / p["cost"] - 1) * 100
                     v["cash"] += gross
-                    v["trades"].append({"coin": coin, "in": p["at"], "out": _now(), "ret": round(ret, 3), "why": why, "mins": round(mins),
-                                        "f": p.get("f", {})})
+                    ev_fee = float(c.get("coin_fee_event_pct", 0.0)) / 100   # 🎁 이벤트 수수료였다면 (참고용 · 판단은 기본 수수료로)
+                    ret_ev = ((p["qty"] * bid * (1 - ev_fee)) / (p["cost"] * (1 - fee) / (1 - ev_fee)) - 1) * 100
+                    v["trades"].append({"coin": coin, "in": p["at"], "out": _now(), "ret": round(ret, 3), "ret_ev": round(ret_ev, 3), "why": why,
+                                        "mins": round(mins), "f": p.get("f", {})})
                     v["trades"] = v["trades"][-500:]
                     if ret < 0:
                         v["cool"][coin] = now + LOSS_COOLDOWN
@@ -221,10 +223,11 @@ def stats(trades: list[dict]) -> dict:
     r = [float(t["ret"]) for t in trades]
     if not r:
         return {"n": 0}
+    re_ = [float(t.get("ret_ev", t["ret"])) for t in trades]
     h = len(r) // 2
     return {"n": len(r), "avg": round(st.fmean(r), 2), "win": round(sum(x > 0 for x in r) / len(r) * 100),
             "front": round(st.fmean(r[:h]), 2) if h else None, "back": round(st.fmean(r[h:]), 2),
-            "sum": round(sum(r) / MAX_POS, 2)}   # 한 거래에 장부의 1/3 씩 → 장부 전체 대비 누적 % (대략)
+            "sum": round(sum(r) / MAX_POS, 2), "avg_ev": round(st.fmean(re_), 2)}   # 한 거래에 장부의 1/3 씩 → 장부 전체 대비 누적 % (대략)
 
 
 def overview() -> dict:
