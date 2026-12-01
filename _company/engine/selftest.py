@@ -767,6 +767,35 @@ def 기대_수익에_과거_시장_표본과_시간_무게():
 
 
 @case
+def 기대_수익_vs_실제_보정은_보정전_값으로():
+    from . import edge
+    from . import tradelearn as tl
+    with tempfile.TemporaryDirectory() as d:
+        o = (edge._file, tl._load)
+        edge._file = lambda m: Path(d) / f"e_{m}.json"
+        try:
+            # 기대 +0.5% 라던 거래 30건이 실제로 평균 -1.5% (앞뒤 모두) → -2%p 보정
+            ts = [{"closed": True, "day": "2099-01-01", "entry_time": f"2099 {i:04d}", "pnl_pct": -1.5 + (0.2 if i % 2 else -0.2), "mode": "paper",
+                   "features": {"mkt": "US", "style": "surge", "ev": 0.5, "ev_raw": 0.5}} for i in range(30)]
+            tl._load = lambda: {"trades": ts}
+            assert "기대 수익 vs 실제" in edge.ev_review("US")
+            ev, note = edge.ev_adjust("US", "surge", 0.6)
+            assert abs(ev - (0.6 - 2.0)) < 0.05 and "보정" in note, (ev, note)
+            assert edge.ev_adjust("US", "surge", -0.5)[0] == -0.5, "다른 구간은 그대로"
+            # 다음 거래들은 보정된 ev(-1.5) 로 기록되지만 비교는 보정 전 ev_raw 로 → 보정이 사라졌다 생겼다 안 함
+            for t in ts:
+                t["features"]["ev"] = -1.5
+            edge.ev_review("US")
+            assert abs(edge.ev_adjust("US", "surge", 0.6)[0] - (0.6 - 2.0)) < 0.05, "보정된 값으로 다시 비교해서 보정이 흔들림"
+            # 20건 미만이면 안 함
+            tl._load = lambda: {"trades": ts[:10]}
+            edge.ev_review("US")
+            assert edge.ev_adjust("US", "surge", 0.6)[0] == 0.6
+        finally:
+            edge._file, tl._load = o
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

@@ -87,7 +87,7 @@ def build(market: str) -> dict:
         rep["skip_reasons"] = {}
     ed = edge.load(market)
     rep["edge"] = {"drought_days": ed.get("drought", 0), "veto_mode": ed.get("veto_mode"), "veto_stat": ed.get("veto_stat"),
-                   "blocked": ed.get("blocked"), "boost": ed.get("boost"), "calib": ed.get("calib"), "stop_stat": ed.get("stop_stat")}
+                   "blocked": ed.get("blocked"), "boost": ed.get("boost"), "calib": ed.get("calib"), "ev_calib": ed.get("ev_calib"), "stop_stat": ed.get("stop_stat")}
     sm = selfmodel.load(market)
     rep["selfmodel"] = {k: sm.get(k) for k in ("usable", "n", "why", "folds_ok", "picked_n", "picked_avg", "all_avg", "t")}
     try:

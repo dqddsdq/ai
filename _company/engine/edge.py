@@ -335,10 +335,62 @@ def drought_review(market: str) -> str:
     return ""
 
 
+# ── 5. 기대 수익 vs 실제 수익 ──
+EV_BINS = ((-99.0, 0.0, "마이너스"), (0.0, 1.0, "0~1%"), (1.0, 2.0, "1~2%"), (2.0, 99.0, "2%↑"))
+EV_MIN = 20
+EV_CLAMP = 3.0   # 보정 폭 최대 ±3%p
+
+
+def ev_review(market: str, days: int = 60) -> str:
+    """살 때 기대 수익(보정 전 ev_raw) 구간별로 실제 수익 평균과 비교 → 20건↑ · 앞뒤 절반 모두 같은 쪽으로 어긋나면 그 차이만큼 보정 (단타·스윙 따로)"""
+    since = (datetime.now(KST) - timedelta(days=days)).strftime("%Y-%m-%d")
+    with tl._lock:
+        ts = [t for t in tl._load()["trades"] if t.get("closed") and tl._tm(t) == market and t.get("day", "") >= since
+              and t.get("exit_kind") != "외부 정리" and isinstance((t.get("features") or {}).get("ev_raw", (t.get("features") or {}).get("ev")), (int, float))]
+    ts.sort(key=lambda t: t.get("entry_time", ""))
+    out, changed = {}, []
+    for style in ("surge", "swing"):
+        g = [t for t in ts if tl._ts(t) == style]
+        for lo, hi, name in EV_BINS:
+            b = [t for t in g if lo <= float(t["features"].get("ev_raw", t["features"].get("ev"))) < hi]
+            if len(b) < EV_MIN:
+                continue
+            pred = [float(t["features"].get("ev_raw", t["features"].get("ev"))) for t in b]
+            real = [float(t["pnl_pct"]) for t in b]
+            h = len(b) // 2
+            gap = _avg(real) - _avg(pred)
+            g1, g2 = _avg(real[:h]) - _avg(pred[:h]), _avg(real[h:]) - _avg(pred[h:])
+            shift = max(-EV_CLAMP, min(EV_CLAMP, gap)) if (g1 > 0) == (g2 > 0) and abs(gap) >= 0.3 else 0.0
+            out[f"{style}:{name}"] = {"n": len(b), "pred": round(_avg(pred), 2), "real": round(_avg(real), 2), "shift": round(shift, 2)}
+    with _lock:
+        d = load(market)
+        old = {k: v.get("shift") for k, v in (d.get("ev_calib") or {}).items()}
+        d["ev_calib"] = out
+        d["ev_calib_t"] = _now()
+        store.save(_file(market), d)
+    for k, v in out.items():
+        if v["shift"] and abs(float(old.get(k) or 0) - v["shift"]) >= 0.3:
+            changed.append(f"{'단타' if k.startswith('surge') else '스윙'} 기대 {k.split(':')[1]}: 기대 평균 {v['pred']:+.2f}% → 실제 {v['real']:+.2f}% ({v['n']}건)")
+    return ("📏 기대 수익 vs 실제: " + " · ".join(changed) + " → 앞으로 그 차이만큼 보정해서 판단") if changed else ""
+
+
+def ev_adjust(market: str, style: str, ev: float) -> tuple[float, str]:
+    """기대 수익 보정 (보정 기록 없으면 그대로)"""
+    cal = load(market).get("ev_calib") or {}
+    for lo, hi, name in EV_BINS:
+        if lo <= ev < hi:
+            v = cal.get(f"{style}:{name}") or {}
+            sh = float(v.get("shift") or 0)
+            if sh:
+                return ev + sh, f"실제 기록으로 기대 {sh:+.2f}%p 보정"
+            break
+    return ev, ""
+
+
 def review(market: str) -> list[str]:
     """매일 복기 때: 세 가지 다시 계산 → 바뀐 것만 알림 문구"""
     out = []
-    for fn in (drought_review, veto_review, bucket_review, calib_review, stop_review, tl.core_check):
+    for fn in (drought_review, veto_review, bucket_review, calib_review, ev_review, stop_review, tl.core_check):
         try:
             m = fn(market)
             if m:
@@ -363,6 +415,10 @@ def text(market: str) -> str:
         parts.append("🚧 실전 차단 구간: " + ", ".join(f"{k}({v['n']}건 {v['avg']:+.2f}%)" for k, v in d["blocked"].items()))
     if d.get("boost"):
         parts.append("📈 금액 더 싣는 구간: " + ", ".join(f"{k}({v['n']}건 {v['avg']:+.2f}%)" for k, v in d["boost"].items()))
+    evc = {k: v for k, v in (d.get("ev_calib") or {}).items()}
+    if evc:
+        parts.append("📏 기대 vs 실제: " + ", ".join(f"{'단타' if k.startswith('surge') else '스윙'} 기대 {k.split(':')[1]} → 기대 {v['pred']:+.2f}% 실제 {v['real']:+.2f}%({v['n']}건)"
+                                                   + (f" 보정 {v['shift']:+.2f}" if v.get("shift") else "") for k, v in evc.items()))
     st_ = d.get("stop_stat") or {}
     if st_:
         parts.append(f"🧯 손절 체결: 기준보다 중앙값 {st_['median']:+.2f}% ({st_['n']}건)" + (" ⚠️" if st_.get("bad") else ""))

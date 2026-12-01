@@ -435,12 +435,20 @@ def estimate(features: dict, cfg: dict) -> dict:
         avg_win = wmean(sw) if sw else avg_win
         avg_loss = wmean(sl) if sl else avg_loss
     ev = p * avg_win + (1 - p) * avg_loss
+    ev_raw, ev_note = ev, ""
+    try:   # 📏 '기대 +x% 라던 거래가 실제로 몇 %였나' 로 보정 (edge.ev_review · 보정 전 값은 ev_raw 로 따로 기록)
+        from . import edge
+        ev, ev_note = edge.ev_adjust(f0["mkt"], f0["style"], ev)
+    except Exception:
+        pass
     basis = (("같은 조건" if sample is exact else "비슷한 조건") + f" {n}건(가중)" + (f" · 그림자 {n_sh}건×{SHADOW_W:g}" if n_sh else "")
              + (f" · 과거 시장 {n_hist}건×{_hs.HIST_W:g}" if n_hist else "")) \
         if n else f"기록 없음 → 기본 {base_p * 100:.0f}%"
     lvl = "exact" if sample is exact and W(exact) >= 5 else "part" if sample is part else "exact_few"
     n_real = sum(1 for t, _ in sample if id(t) in own_ids)   # 🔒 우리 실제 거래 건수 (실전 증명·확신 집중엔 이것만)
-    return {"p": round(p, 3), "n": n, "n_real": n_real, "ev": round(ev, 2), "avg_win": round(avg_win, 2), "avg_loss": round(avg_loss, 2), "basis": basis,
+    if ev_note:
+        basis += f" · {ev_note}"
+    return {"p": round(p, 3), "n": n, "n_real": n_real, "ev": round(ev, 2), "ev_raw": round(ev_raw, 2), "avg_win": round(avg_win, 2), "avg_loss": round(avg_loss, 2), "basis": basis,
             "group": group_desc(k, lvl, f0)}
 
 

@@ -2594,7 +2594,7 @@ def _execute(sym: str, side: str, qty: int, price: float, reason: str, live: boo
         if chart:
             rec["features"]["ai_chart"] = "찬성"
         if est:
-            rec["features"].update(p=est["p"], ev=est["ev"])
+            rec["features"].update(p=est["p"], ev=est["ev"], ev_raw=est.get("ev_raw", est["ev"]))   # 보정 전 기대 수익도 (비교용)
     if live:
         try:
             r = toss.place_limit_order(sym, side, qty, price, coid)
