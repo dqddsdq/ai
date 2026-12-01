@@ -1060,10 +1060,22 @@ def 직접_판_종목은_장부에서_정리_가상_모드면_알림(at, picker,
     sym = next(iter(at.state()["bot_pos"]))
     S["hold"].pop(sym)   # 사장님이 토스 앱에서 직접 팖
     at.run_once(exits_only=True)
-    assert sym not in at.state()["bot_pos"], "토스에 없는데 봇 장부에 남음"
+    assert sym in at.state()["bot_pos"], "한 번 안 보였다고 바로 장부를 지움 (조회 일시 오류일 수 있음)"
+    st_ = at.state(); st_["ext_miss"][sym] = {"t": time.time() - 700, "n": 2}; at._save(st_)   # 10분↑ · 3번째
+    at.run_once(exits_only=True)
+    assert sym not in at.state()["bot_pos"], "10분 넘게 토스에 없는데 봇 장부에 남음"
     from engine import tradelearn as tl
     t = [x for x in tl._load()["trades"] if x["sym"] == sym][-1]
     assert t["closed"] and t.get("exit_kind") == "외부 정리", t.get("exit_kind")
+    # 보유 조회가 통째로 비어 오면(일시 오류) 아무것도 안 닫음
+    fresh(at, picker, tmp, pick_count=1)
+    at.run_once(); fill_all(); at.run_once(exits_only=True)
+    sym2 = next(iter(at.state()["bot_pos"]))
+    S["hold"].clear()
+    for _ in range(3):
+        st_ = at.state(); st_.setdefault("ext_miss", {}).setdefault(sym2, {"t": time.time() - 900, "n": 5}); at._save(st_)
+        at.run_once(exits_only=True)
+    assert sym2 in at.state()["bot_pos"], "보유 조회가 비었는데 장부를 지움"
     # 가상 모드인데 실전 보유가 남아 있으면 하루 한 번 알림 (자동으로 안 팖)
     fresh(at, picker, tmp, pick_count=1)
     at.run_once(); fill_all(); at.run_once(exits_only=True)
@@ -1172,6 +1184,32 @@ def 실전_증명은_실제_거래만_셈(at, picker, tmp):
     assert not posted("BUY"), ("과거 시장 표본만으로 실전 증명 통과", posted("BUY"))
     assert any("실제 비슷한 거래 0건" in x for x in r["results"]), [x for x in r["results"] if "SURG" in x][:1]
     st_.save(hs._file("US"), {"rows": []})
+
+
+@case
+def 가상_공부_매수가_실전_한도와_자리를_안_먹음(at, picker, tmp):
+    fresh(at, picker, tmp, live_needs_proof=False, live_quality=False, pick_count=2, max_orders_per_day=2)
+    st_ = at.state()
+    st_["orders_today"] = 9   # 가상 공부 매수 9번
+    st_["paper"]["positions"] = {f"P{i}": {"qty": 1, "avg": 10.0} for i in range(3)}   # 가상 보유 3개 (자리 2개보다 많음)
+    st_["style"] = {f"P{i}": "surge" for i in range(3)}
+    at._save(st_)
+    MIN[0] = 60
+    r = at.run_once()
+    assert posted("BUY"), ("가상 매수·보유 때문에 실전을 못 삼", [x for x in r["results"] if "SURG" in x or "PUMP" in x][:2])
+    assert int(at.state().get("live_orders_today", 0)) >= 1
+    # 가상 공부 손실이 커도 실전 AI 는 안 멈춤 (하루 손실 정지는 실전 장부 손익만)
+    fresh(at, picker, tmp, live_needs_proof=False, live_quality=False, pick_count=2)
+    st_ = at.state(); st_["realized_lane"] = {"surge": -1e9}; st_["realized_lane_book"] = {"surge:paper": -1e9}; at._save(st_)
+    MIN[0] = 60
+    r = at.run_once()
+    assert posted("BUY"), ("가상 손실 때문에 실전 AI 가 멈춤", [x for x in r["results"] if "정지" in x][:2])
+    # 실전 매수 한도를 다 쓰면 실전 대신 가상으로 (안 버림)
+    fresh(at, picker, tmp, live_needs_proof=False, live_quality=False, pick_count=2, max_orders_per_day=2)
+    st_ = at.state(); st_["live_orders_today"] = 2; at._save(st_)
+    MIN[0] = 60
+    r = at.run_once()
+    assert not posted("BUY") and at.state()["paper"]["positions"], ("실전 한도 넘었는데 실전 주문 / 가상으로도 안 삼", r["results"][:4])
 
 
 def main() -> int:

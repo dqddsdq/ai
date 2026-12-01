@@ -16,7 +16,7 @@ import statistics as st
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import picker, toss
+from . import picker, store, toss
 from .agents import COMPANY_DIR
 
 KST = timezone(timedelta(hours=9))
@@ -64,6 +64,11 @@ def _ts(t: str) -> datetime:
 
 
 def _minute_path(sym: str, day: str, since: datetime, market: str) -> list[dict]:
+    with _flock(f"{market}_{sym}_{day}"):
+        return _minute_path_locked(sym, day, since, market)
+
+
+def _minute_path_locked(sym: str, day: str, since: datetime, market: str) -> list[dict]:
     """그날(현지) 고른 시각 이후 1분봉 (보관해 둔 것 우선)"""
     CACHE.mkdir(parents=True, exist_ok=True)
     f = CACHE / f"{market}_{sym}_{day}.json"
@@ -82,7 +87,10 @@ def _minute_path(sym: str, day: str, since: datetime, market: str) -> list[dict]
                "l": float(c.get("lowPrice") or c["closePrice"])} for c in cs]
         cs.sort(key=lambda c: c["t"])
         if day < picker.session_date(market):   # 끝난 날만 보관
-            f.write_text(json.dumps(cs))
+            try:
+                store.write_text(f, json.dumps(cs))   # 임시 파일에 쓰고 바꿔치기 (중간에 꺼져도 안 깨짐)
+            except OSError:
+                pass
     return [c for c in cs if _ts(c["t"]) >= since and picker.session_date(market, _ts(c["t"])) == day]
 
 
@@ -160,7 +168,22 @@ REPLAY_PAGES = 60       # 종목당 1분봉 최대 쪽수 (200개씩)
 REPLAY_EVENTS = 120     # 급등일 최대 개수 (최근 것부터)
 
 
+_file_locks: dict = {}
+_fl_guard = __import__("threading").Lock()
+
+
+def _flock(key: str):
+    """같은 1분봉 보관 파일을 두 작업(과거 장 복습·과거 시장 표본·백테스트)이 동시에 쓰지 않게"""
+    with _fl_guard:
+        return _file_locks.setdefault(key, __import__("threading").Lock())
+
+
 def _hist_1m(sym: str, market: str, need_from: str, today: str) -> tuple[list[dict], dict]:
+    with _flock(f"{market}_{sym}_1m_hist"):
+        return _hist_1m_locked(sym, market, need_from, today)
+
+
+def _hist_1m_locked(sym: str, market: str, need_from: str, today: str) -> tuple[list[dict], dict]:
     """과거 1분봉 (보관분 + 새로 받은 것 합침, 끝난 날만 보관) → (봉 목록, 토스에서 받은 범위)"""
     CACHE.mkdir(parents=True, exist_ok=True)
     f = CACHE / f"{market}_{sym}_1m_hist.json"
@@ -193,7 +216,7 @@ def _hist_1m(sym: str, market: str, need_from: str, today: str) -> tuple[list[di
     rng["kept_from"] = bs[0]["t"] if bs else ""   # 보관분 포함 가장 오래된 봉
     keep = [c for c in bs if picker.session_date(market, _ts(c["t"])) < today][-40000:]   # 끝난 날만 보관
     try:
-        f.write_text(json.dumps(keep))
+        store.write_text(f, json.dumps(keep))
     except OSError:
         pass
     return bs, rng

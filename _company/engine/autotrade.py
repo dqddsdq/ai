@@ -465,8 +465,8 @@ def _fresh_day(s: dict, market: str) -> dict:
     day = picker.session_date(market)
     if s.get("day") != day:  # 장(현지 날짜)이 바뀌면 하루 카운트·정지·손익 초기화 (스윙 종목의 최고가는 유지)
         keep = {k: v for k, v in (s.get("highs") or {}).items() if (s.get("style") or {}).get(k) == "swing"}
-        s.update(day=day, orders_today=0, halted_today="", realized_today=0.0, highs=keep, day_budget=0.0, explore_today=0,
-                 realized_lane={}, realized_book={}, halted_lane={})
+        s.update(day=day, orders_today=0, live_orders_today=0, halted_today="", realized_today=0.0, highs=keep, day_budget=0.0, explore_today=0,
+                 realized_lane={}, realized_book={}, halted_lane={}, realized_lane_book={})
         nr = s.get("no_rebuy")
         s["no_rebuy"] = {k: v for k, v in (nr if isinstance(nr, dict) else {}).items() if str(v or "") >= day}   # 기한 지난 재진입 금지는 풀기
     return s
@@ -753,6 +753,7 @@ def _add_realized(s: dict, sym: str, gain: float, book: str) -> None:
     s["realized_today"] = float(s.get("realized_today", 0)) + gain
     st = (s.get("style") or {}).get(sym) or "surge"
     rl = s.setdefault("realized_lane", {}); rl[st] = float(rl.get(st, 0)) + gain
+    rlb = s.setdefault("realized_lane_book", {}); rlb[f"{st}:{book}"] = float(rlb.get(f"{st}:{book}", 0)) + gain   # AI·장부별 (하루 손실 정지는 실전만)
     rb = s.setdefault("realized_book", {}); rb[book] = float(rb.get(book, 0)) + gain
 
 
@@ -1649,6 +1650,9 @@ def _cancel_stale(minutes: float) -> None:
                 event("오류", f"취소 실패 {o.get('symbol')}: {e}")
 
 
+RISK_GATES = ("연속 손실 쉬기", "초반 약세장", "시장 분위기·시간대·업종")   # 손실 보호 관문: 다시 판단해도 실전 돈은 안 씀 (가상만)
+
+
 def _relook(market: str, cd: dict, c: dict, gate: str, minutes) -> tuple[str, str] | None:
     """🔁 다시 판단 (부드러운 관문에 걸렸을 때 한 번 더): ('keep' 그대로 진행 · 'paper' 가상으로만, 이유) · None 이면 그대로 안 삼
     - 자체 모델(검증 통과)이 확실히 좋다고 보면(승률 55%↑ · 기대 +0.5%↑) → 그대로 진행 (실전이면 실전 · 실전 관문은 이미 통과한 상태)
@@ -1661,6 +1665,8 @@ def _relook(market: str, cd: dict, c: dict, gate: str, minutes) -> tuple[str, st
     except Exception:
         r = None
     if r and r["p"] >= 0.55 and r["ev"] >= 0.5:
+        if gate in RISK_GATES:   # 손실 보호 관문은 모델이 좋다고 해도 가상으로만
+            return "paper", f"🔁 다시 판단: '{gate}'(손실 보호)라 실전은 쉬고, 자체 모델 승률 {r['p'] * 100:.0f}% 라 가상으로 사서 확인"
         return "keep", f"🔁 다시 판단: '{gate}' 에 걸렸지만 자체 모델 승률 {r['p'] * 100:.0f}% · 기대 {r['ev']:+.2f}% → 삼"
     try:
         dr = edge.drought(market)
@@ -1686,10 +1692,27 @@ def _orphan_alert(s: dict, market: str, mode: str) -> None:
                  "토스 앱에서 직접 확인·정리하시거나, 실전 모드로 돌리면 다시 관리해요 (이미 팔았으면 실전 모드에서 자동으로 장부가 정리돼요)")
 
 
+EXT_CLOSE_SEC = 600
+
+
 def _external_close(s: dict, raw: dict, pending: set, market: str, fx: float) -> None:
     """실전 모드: 봇 장부 종목이 토스 계좌에 없고 미체결 주문도 없으면 → 사장님이 직접 판 것으로 보고 장부·학습 기록 정리"""
-    gone = [k for k, v in (s.get("bot_pos") or {}).items() if _mkt(k) == market and k not in raw and k not in pending
+    if not raw:   # 보유 조회가 비어 오면(일시 오류일 수 있음) 아무것도 안 닫음
+        return
+    miss = [k for k, v in (s.get("bot_pos") or {}).items() if _mkt(k) == market and k not in raw and k not in pending
             and float(v.get("qty") or 0) > 0]
+    now = time.time()
+    with _lock:   # ⏳ 10분↑ · 3번↑ 연속으로 안 보여야 '직접 판 것' 으로 봄 (조회 한 번 빠진 걸로 장부를 지우지 않게)
+        s0 = state()
+        seen = dict(s0.get("ext_miss") or {})
+        seen = {k: v for k, v in seen.items() if k in miss}
+        for k in miss:
+            v = seen.get(k) or {"t": now, "n": 0}
+            v["n"] = int(v.get("n", 0)) + 1
+            seen[k] = v
+        s0["ext_miss"] = seen
+        _save(s0)
+    gone = [k for k in miss if now - float(seen[k]["t"]) >= EXT_CLOSE_SEC and int(seen[k]["n"]) >= 3]
     if not gone:
         return
     try:
@@ -1699,6 +1722,7 @@ def _external_close(s: dict, raw: dict, pending: set, market: str, fx: float) ->
     with _lock:
         s2 = state()
         for k in gone:
+            (s2.get("ext_miss") or {}).pop(k, None)
             bp = s2["bot_pos"].pop(k, None) or {}
             for d_ in ("highs", "partial", "trail_mode", "hold_log", "style", "buy_day"):
                 (s2.get(d_) or {}).pop(k, None)
@@ -1777,6 +1801,9 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
         invested_paper = sum(_val(k, v) for k, v in pos_paper.items())
         style_map = dict(s.get("style") or {})
         invested_by = {st: sum(_val(k, v) for k, v in pos.items() if (style_map.get(k) or "surge") == st) for st in LANES}
+        # 🔒 장부별(실전/가상)로 따로: 가상 공부 매수가 실전 예산·자리를 잡아먹지 않게
+        invested_bk = {(st, bk): sum(_val(k, v) for k, v in pos.items() if (style_map.get(k) or "surge") == st and ((k in live_syms) == bk))
+                       for st in LANES for bk in (True, False)}
     except toss.TossError as e:
         event("오류", str(e))
         m_ = extras.toss_fail(market, e)
@@ -1803,7 +1830,6 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 "order": _cap(c["max_total_krw"], c["max_order_krw"], c["max_position_krw"])}
         loss_limit = c["max_daily_loss_krw"]
     _unr = lambda k, v: (quotes.get(k, {}).get("price", v["avg"]) - v["avg"]) * v["qty"] * fx if v["avg"] else 0.0   # noqa: E731
-    unreal_by = {st: sum(_unr(k, v) for k, v in pos.items() if (style_map.get(k) or "surge") == st) for st in LANES}
     unreal = sum(_unr(k, v) for k, v in (pos_live if live else pos).items())
     day_pl = float((s.get("realized_book") or {}).get("live" if live else "paper", s.get("realized_today", 0))) + unreal
     if live and not exits_only and not halted and day_pl <= -loss_limit and loss_limit > 0:
@@ -1827,13 +1853,16 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
         book_total = (caps["total"] if lane_book(c, st) == "live" and live else budget_paper) * lane_share(c, st)
         lp = _cap(book_total / c["pick_count"], c["max_position_krw"])
         lane_caps[st] = {"total": book_total, "position": lp, "order": _cap(lp, c["max_order_krw"])}
-        lane_pl = float((s.get("realized_lane") or {}).get(st, 0)) + unreal_by[st]
+        lb_ = "live" if (lane_book(c, st) == "live" and live) else "paper"
+        # 🔒 하루 손실 정지는 그 AI 의 실전 장부 손익으로만 (가상 공부 손실로 실전이 멈추지 않게 · 가상 장부 AI 는 안 멈춤 — 계속 배움)
+        lane_pl = float((s.get("realized_lane_book") or {}).get(f"{st}:live", 0)) + sum(
+            _unr(k, v) for k, v in pos.items() if (style_map.get(k) or "surge") == st and k in live_syms)
         if c["budget_mode"] == "all_cash":   # 그날 첫 예산 기준 (실전 장부) / 가상 장부 전체 기준
             base_ = day_budget if (lane_book(c, st) == "live" and live) else book_total
             lane_limit = base_ * c["max_daily_loss_pct"] / 100 * lane_share(c, st)
         else:
             lane_limit = loss_limit * lane_share(c, st)
-        if not exits_only and lane_mode(c, st) != "off" and not halted_lane.get(st) and lane_limit > 0 and lane_pl <= -lane_limit:
+        if not exits_only and lb_ == "live" and lane_mode(c, st) != "off" and not halted_lane.get(st) and lane_limit > 0 and lane_pl <= -lane_limit:
             halted_lane[st] = f"{LANES[st]} 오늘 손익 {lane_pl:,.0f}원 — 한도 -{lane_limit:,.0f}원 초과"
             with _lock:
                 s_h = state(); s_h.setdefault("halted_lane", {})[st] = halted_lane[st]; _save(s_h)
@@ -2191,9 +2220,11 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 nr = ""
             if c.get("no_rebuy_after_loss", True) and nr and nr >= str(state().get("day") or ""):
                 results.append(f"{sym}: 🔁 손해 보고 판 종목이라 {nr}까지 다시 안 삼"); continue
-            if state()["orders_today"] >= c["max_orders_per_day"]:
-                results.append(f"{sym}: 오늘 매수 횟수 한도({c['max_orders_per_day']}) 도달"); continue
-            if sum(1 for k in pos if (style_map.get(k) or (cands.get(k) or {}).get("style") or "surge") == style) >= c["pick_count"]:
+            if buy_live and int(state().get("live_orders_today", 0)) >= c["max_orders_per_day"]:   # 실전 매수만 셈 (가상 공부 매수는 따로)
+                buy_live = False
+                proof_note = " · ".join(x for x in (proof_note, f"오늘 실전 매수 한도({c['max_orders_per_day']}번) 다 씀 → 가상으로") if x)
+            if sum(1 for k in pos if (style_map.get(k) or (cands.get(k) or {}).get("style") or "surge") == style
+                   and ((k in live_syms) == bool(buy_live))) >= c["pick_count"]:   # 같은 장부(실전/가상) 보유 수만
                 results.append(f"{sym}: {LANES[style]} 가 이미 {c['pick_count']}종목 보유 중"); continue
             chase_m, chase_note = {}, ""
             if style == "surge" and c.get("falling5_block", True):   # 📉 직전 5분 하락 중이면 안 삼
@@ -2284,7 +2315,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 if cap_pos > caps["position"]:
                     size_note = (f"🎯 확신 집중: 비슷한 거래 {est['n']}건 기대 {est['ev']:+.2f}% → 한도 {cap_pos:,.0f}원" if focus_ok(est, c) else
                                  f"🎯 확신 집중: 자체 모델 승률 {mp_['p'] * 100:.0f}% · 기대 {mp_['ev']:+.2f}% → 한도 {cap_pos:,.0f}원")
-            budget = min(max(caps["order"], cap_ord), cap_pos - held["qty"] * price * f, caps["total"] - (invested_arena if arena_pick else invested_by[style]),
+            budget = min(max(caps["order"], cap_ord), cap_pos - held["qty"] * price * f, caps["total"] - (invested_arena if arena_pick else invested_bk[(style, bool(buy_live))]),
                          (cash_local if buy_live else paper_cash) * fx)
             if nw and nw.get("ok") and not nw["items"] and c["news_unknown_ratio"] < 1:   # 이유 모르는 급등 → 비중 축소
                 budget *= c["news_unknown_ratio"]
@@ -2306,7 +2337,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                     pos_cap_ = _cap(cap_pos * bm_, c["max_position_krw"])
                     room_ = min(_cap(pos_cap_, c["max_order_krw"]), max(0.0, pos_cap_ - held["qty"] * price * f),
                                 (cash_local if buy_live else paper_cash) * fx,
-                                max(0.0, caps["total"] - (invested_arena if arena_pick else invested_by[style])))
+                                max(0.0, caps["total"] - (invested_arena if arena_pick else invested_bk[(style, bool(buy_live))])))
                     nb_ = min(budget * bm_, room_)
                     if nb_ > budget:
                         budget = nb_
@@ -2444,6 +2475,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
             results.append(_execute(sym, "BUY", qty, buy_px, reason + (f" · {nnote}" if nnote else "") + (f" · 🎲 {size_note}" if size_note else "")
                                     + (f" · 🤖 AI: {why}" if why else ""), buy_live, fx, chart=chart_id, est=est, feat=feat, quote=price))
             invested_by[style] += qty * buy_px * f
+            invested_bk[(style, bool(buy_live))] = invested_bk.get((style, bool(buy_live)), 0.0) + qty * buy_px * f
             if arena_pick and buy_live:
                 invested_arena += qty * buy_px * f
                 with _lock:
@@ -2616,6 +2648,8 @@ def _execute(sym: str, side: str, qty: int, price: float, reason: str, live: boo
         s = state(); s["orders"].append(rec)
         if side == "BUY":
             s["orders_today"] += 1
+            if live:
+                s["live_orders_today"] = int(s.get("live_orders_today", 0)) + 1   # 🔒 하루 매수 한도는 실전 매수만 셈
         _save(s)
     event("실전 주문" if live else "가상 주문", f"{label} — {reason}", symbol=sym, **({"chart": chart} if chart else {}))
     if not live and side != "BUY":   # 🔄 가상 매도 뒤 반등 진입 비교 보고
