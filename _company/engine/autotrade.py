@@ -1990,7 +1990,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                     side, reason = "SELL", g_
         if exits_only and side == "BUY":
             side = "HOLD"
-        if side == "HOLD" and held["qty"] > 0 and c["ai_decide"] and not dry:   # 🤖 보유 중 AI 가 일찍 팔지 (따로 생각, 결과는 10초 확인 때도 반영)
+        if side == "HOLD" and held["qty"] > 0 and c["ai_decide"] and c.get("claude_trading") and not dry:   # 🤖 보유 중 AI 가 일찍 팔지 (따로 생각, 결과는 10초 확인 때도 반영)
             dec = _ai_peek(("hold", market, sym))
             if dec and dec != "PENDING" and dec[0]:
                 side, reason = "SELL", f"🤖 AI 판단: {dec[1]}"

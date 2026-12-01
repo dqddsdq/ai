@@ -2,9 +2,10 @@
 
 - 학습 자료: 끝난 단타 거래(실전+가상) — 살 때 숫자(상승률·거래량 배수·프리장·장 시작 뒤 분·점수·공시 여부) → 이겼나(수수료 뺀 수익 > 0)
 - 모델: 로지스틱 회귀 (구간 나눈 값 + 원래 값 · L2 규제) → 이길 확률 p · 기대 수익 = p×평균 이익 + (1−p)×평균 손실
-- 검증(운 거르기): 시간 순서로 앞 70% 로 배우고 뒤 30%(처음 보는 거래)로 시험 →
-  ① 확률 맞추기가 '그냥 평균 승률' 보다 나아야 하고 ② 모델이 '산다'고 한 거래 평균이 전체 평균보다 +0.2%p↑ 이어야 '쓸 수 있음'
-  → 통과하면 전체 기록으로 다시 배워서 씀 · 못 넘으면 안 씀(규칙·통계 그대로)
+- 검증(운 거르기, 걸어가며 시험): 시간 순서로 세 번 — 앞부분으로 배우고 바로 뒤(처음 보는 거래)로 시험 (50→65% · 65→80% · 80→100%)
+  ① 세 번 모두 모델이 '산다'고 한 거래 평균이 그 구간 전체보다 나아야 하고
+  ② 합쳐서 +0.2%p↑ 이면서 그 차이가 우연 범위(표준오차 2배)를 넘고 ③ 확률 맞추기가 '그냥 평균 승률' 보다 나아야 '쓸 수 있음'
+  → 통과하면 전체 기록으로 다시 배워서 씀 · 못 넘으면 안 씀(규칙·통계 그대로) — 무작위 기록으로는 통과 못 하게 시험함
 - 매일 장 끝나고 복기 때 다시 학습 · 시장(미장/국장)마다 따로
 - 판단 이유는 코드가 씀: 어떤 숫자가 확률을 얼마나 올리고 내렸는지
 - 주문 함수 안 부름 (계산만)
@@ -26,7 +27,8 @@ KST = timezone(timedelta(hours=9))
 _lock = threading.Lock()
 MIN_TRAIN, MIN_TEST, MIN_PICKED = 80, 30, 10
 EDGE_NEED = 0.2          # 모델이 고른 거래가 전체보다 이만큼(%p)↑
-L2, ITERS, LR = 0.05, 400, 0.3
+L2, ITERS, LR = 0.05, 120, 0.8   # 표준화한 입력이라 적은 반복으로 충분 (속도)
+FOLDS = ((0.50, 0.65), (0.65, 0.80), (0.80, 1.00))
 
 LABELS = {"change": "오늘 상승률", "ratio": "거래량 배수", "pre": "프리장", "minute": "장 시작 뒤 분", "score": "후보 점수",
           "news_yes": "공시·뉴스 있음", "news_none": "이유 모를 급등",
@@ -49,7 +51,7 @@ def _num(x, d=0.0) -> float:
 def feats(f: dict, minutes=None) -> dict:
     """살 때 숫자 → 모델 입력 (판단할 때와 학습할 때 똑같이)"""
     f = f or {}
-    ch, rt = _num(f.get("change")), _num(f.get("ratio"))
+    ch, rt = _num(f.get("change")), _num(f.get("ratio") if f.get("ratio") is not None else f.get("vol_ratio"))   # 초반 돌파 후보는 vol_ratio
     mn = _num(f.get("minute"), _num(minutes, 60)) if f.get("minute") is not None or minutes is not None else 60.0
     pre = 1.0 if f.get("pre") else 0.0
     nw = str(f.get("news") or "")
@@ -77,19 +79,19 @@ def _fit(rows: list[dict]) -> dict:
     keys = sorted(rows[0]["x"])
     mu = {k: st.fmean(r["x"][k] for r in rows) for k in keys}
     sd = {k: (st.pstdev([r["x"][k] for r in rows]) or 1.0) for k in keys}
-    Z = [[(r["x"][k] - mu[k]) / sd[k] for k in keys] for r in rows]
+    cols = [[(r["x"][k] - mu[k]) / sd[k] for r in rows] for k in keys]   # 열 단위 (빠르게)
     Y = [r["y"] for r in rows]
-    n, m = len(Z), len(keys)
+    n, m = len(Y), len(keys)
     w, b = [0.0] * m, math.log((sum(Y) + 1) / (n - sum(Y) + 1))
-    for _ in range(ITERS):   # 경사 하강 (작은 데이터라 충분)
-        gw, gb = [0.0] * m, 0.0
-        for z, y in zip(Z, Y):
-            e = _sig(b + sum(wi * zi for wi, zi in zip(w, z))) - y
-            gb += e
-            for i in range(m):
-                gw[i] += e * z[i]
-        b -= LR * gb / n
-        w = [wi - LR * (gwi / n + L2 * wi) for wi, gwi in zip(w, gw)]
+    ex = math.exp
+    for _ in range(ITERS):   # 경사 하강
+        zs = [b] * n
+        for wi, col in zip(w, cols):
+            if wi:
+                zs = [z + wi * v for z, v in zip(zs, col)]
+        err = [1 / (1 + ex(-max(-30.0, min(30.0, z)))) - y for z, y in zip(zs, Y)]
+        b -= LR * sum(err) / n
+        w = [wi - LR * (sum(e * v for e, v in zip(err, col)) / n + L2 * wi) for wi, col in zip(w, cols)]
     wins = [r["r"] for r in rows if r["y"]]
     loss = [r["r"] for r in rows if not r["y"]]
     return {"keys": keys, "mu": mu, "sd": sd, "w": dict(zip(keys, w)), "b": b,
@@ -116,21 +118,39 @@ def train(market: str) -> str:
     if len(rows) < MIN_TRAIN + MIN_TEST:
         out["why"] = f"기록 {len(rows)}건 — {MIN_TRAIN + MIN_TEST}건부터 학습해요 (그 전엔 규칙·통계로)"
     else:
-        k = int(len(rows) * 0.7)
-        tr, te = rows[:k], rows[k:]
-        m = _fit(tr)
-        ps = [_p(m, r["x"]) for r in te]
-        ys = [r["y"] for r in te]
-        base = st.fmean(r["y"] for r in tr)
-        ll, ll0 = _logloss(ps, ys), _logloss([base] * len(te), ys)
-        picked = [r["r"] for r, p in zip(te, ps) if _ev(m, p) > 0]
-        all_avg = st.fmean(r["r"] for r in te)
-        pk_avg = st.fmean(picked) if picked else 0.0
-        out.update(test_n=len(te), logloss=round(ll, 4), logloss_base=round(ll0, 4), picked_n=len(picked),
-                   picked_avg=round(pk_avg, 2), all_avg=round(all_avg, 2))
-        out["usable"] = ll <= ll0 and len(picked) >= MIN_PICKED and pk_avg > all_avg + EDGE_NEED
-        out["why"] = (f"처음 보는 {len(te)}건 시험: 모델이 고른 {len(picked)}건 평균 {pk_avg:+.2f}% vs 전체 {all_avg:+.2f}% · "
-                      f"확률 오차 {ll:.3f} (그냥 평균이면 {ll0:.3f})")
+        n = len(rows)
+        ps_all, ys_all, folds_ok = [], [], 0
+        base_all = []
+        picked_all, all_all, skip_all = [], [], []
+        for a_, b_ in FOLDS:   # 🚶 걸어가며 시험: 앞으로 배우고 바로 뒤로 시험 (세 번)
+            tr, te = rows[:int(n * a_)], rows[int(n * a_):int(n * b_)]
+            if len(tr) < 40 or len(te) < 10:
+                continue
+            m = _fit(tr)
+            ps = [_p(m, r["x"]) for r in te]
+            pk = [r["r"] for r, p in zip(te, ps) if _ev(m, p) > 0]
+            skip_all += [r["r"] for r, p in zip(te, ps) if _ev(m, p) <= 0]
+            al = [r["r"] for r in te]
+            if len(pk) >= 3 and st.fmean(pk) > st.fmean(al):
+                folds_ok += 1
+            ps_all += ps; ys_all += [r["y"] for r in te]
+            base_all += [st.fmean(r["y"] for r in tr)] * len(te)
+            picked_all += pk; all_all += al
+        ll, ll0 = _logloss(ps_all, ys_all), _logloss(base_all, ys_all)
+        pk_avg = st.fmean(picked_all) if picked_all else 0.0
+        all_avg = st.fmean(all_all) if all_all else 0.0
+        sk_avg = st.fmean(skip_all) if skip_all else 0.0
+        # 우연 범위: 고른 거래 vs 안 고른 거래 평균 차이의 표준오차 (둘 다 5건↑ 일 때만)
+        se = (math.sqrt(st.pvariance(picked_all) / len(picked_all) + st.pvariance(skip_all) / len(skip_all))
+              if len(picked_all) >= 5 and len(skip_all) >= 5 else 9.9)
+        diff = pk_avg - all_avg
+        sep = pk_avg - sk_avg
+        out.update(test_n=len(all_all), logloss=round(ll, 4), logloss_base=round(ll0, 4), picked_n=len(picked_all),
+                   picked_avg=round(pk_avg, 2), all_avg=round(all_avg, 2), folds_ok=folds_ok)
+        out["usable"] = (folds_ok == len(FOLDS) and ll <= ll0 and len(picked_all) >= MIN_PICKED
+                         and diff > EDGE_NEED and sep > 2 * se)
+        out["why"] = (f"처음 보는 거래로 {len(FOLDS)}번 시험({folds_ok}번 통과): 모델이 고른 {len(picked_all)}건 평균 {pk_avg:+.2f}% vs "
+                      f"전체 {all_avg:+.2f}% · 안 고른 {len(skip_all)}건 {sk_avg:+.2f}% (고른−안 고른 {sep:+.2f}%p · 우연 범위 ±{2 * se:.2f}%p) · 확률 오차 {ll:.3f} (그냥 평균이면 {ll0:.3f})")
         if out["usable"]:
             out["model"] = _fit(rows)   # 통과하면 전체 기록으로 다시 배워서 씀
     with _lock:
