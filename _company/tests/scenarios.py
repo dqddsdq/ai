@@ -151,7 +151,7 @@ def fresh(at, picker, tmp, **cfg):
     picker.session_minutes = lambda m, now=None, extended=False: MIN[0]
     MIN[0] = -200
     at.CONFIG.write_text(json.dumps({"ai_decide": False, "v": 5, "markets": ["US"]}))
-    base = {"mode": "live", "strategy": "surge", "budget_mode": "all_cash", "pick_count": 3, "min_trading_value_krw": 1000000000,
+    base = {"claude_trading": True, "mode": "live", "strategy": "surge", "budget_mode": "all_cash", "pick_count": 3, "min_trading_value_krw": 1000000000,
             "live_needs_proof": False, "lane_surge_mode": "live", "shadow_on": False, "backtest_on": False, "news_on": False,
             "regime_on": False, "tod_filter": False, "max_per_sector": 0, "surge_min_change_regular": 0, "max_position_krw": 0, "max_order_krw": 0}
     base.update(cfg)
@@ -786,6 +786,39 @@ def 체크한_AI_하고만_대화(at, picker, tmp):
     import json as _j
     parts = ai_ask.split_answers(_j.dumps({al[0]["name"]: "a", "1호 일반(스윙)": "b", al[2]["name"]: "안 고름"}, ensure_ascii=False), "US", names=w["names"])
     assert [n for n, _ in parts] == ["1호 일반(스윙)", al[0]["name"]], parts
+
+
+@case
+def 자체_모델로_Claude_없이_매수_판단과_리그(at, picker, tmp):
+    fresh(at, picker, tmp, claude_trading=False, ai_decide=True, live_needs_proof=False, arena_size=3)
+    from engine import arena, selfmodel
+    selfmodel._file = lambda m: tmp / f"sm_{m}.json"
+    from engine import providers as pv
+    called = []
+    orig = pv.chat
+    pv.chat = lambda *a, **k: (called.append(1), "{}")[1]
+    try:
+        # 모델 아직 못 씀(기록 적음) → 규칙대로 사고, Claude 는 안 부름
+        at.run_once(); arena_wait = getattr(arena, "_pending", {})
+        for _ in range(60):
+            if not arena_wait:
+                break
+            time.sleep(0.05)
+        assert posted("BUY"), "모델 못 쓸 때 규칙대로 안 삼"
+        assert not called, ("Claude 를 불렀음", len(called))
+        # 쓸 수 있는 모델이면 모델이 판단 (기대 마이너스면 안 삼)
+        m = {"keys": ["change"], "mu": {"change": 20.0}, "sd": {"change": 10.0}, "w": {"change": -3.0}, "b": -2.0, "avg_win": 3.0, "avg_loss": -3.0}
+        from engine import store as st_
+        st_.save(selfmodel._file("US"), {"usable": True, "model": m, "why": "시험"})
+        dec = selfmodel.decide("US", {"features": {"change": 40}})
+        assert dec and dec[0] is False and "자체 모델" in dec[2], dec
+        # 리그: 성격 글 → 규칙 카드
+        asked = [{"id": "a", "persona": "거래량이 평소의 5배 이상 터지면서 오르는 초입만"}, {"id": "b", "persona": "공시·뉴스로 급등 이유가 설명될 때만"}]
+        st_.save(selfmodel._file("US"), {})
+        v = selfmodel.arena_votes("US", asked, {"features": {"change": 20, "ratio": 8, "news": "없음"}, "est": {"p": 0.5, "ev": 0.3}})
+        assert v == {"a": True, "b": False}, v
+    finally:
+        pv.chat = orig
 
 
 def main() -> int:

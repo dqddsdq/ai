@@ -638,6 +638,37 @@ def 노트_정리는_성적으로_자동_판단():
 
 
 @case
+def 자체_모델은_처음_보는_거래로_통과해야_씀():
+    import random as _r
+    from . import selfmodel, store
+    from . import tradelearn as tl
+    with tempfile.TemporaryDirectory() as d:
+        o = (selfmodel._file, tl._load)
+        selfmodel._file = lambda m: Path(d) / f"sm_{m}.json"
+        try:
+            rnd = _r.Random(7)
+            def mk(i, ch, win):
+                return {"closed": True, "day": "2099-01-01", "entry_time": f"2099-01-01 {i:05d}", "pnl_pct": (2.5 if win else -2.0),
+                        "features": {"mkt": "US", "style": "surge", "change": ch, "ratio": 5, "minute": 40}}
+            # 상승률 15% 미만은 대부분 이기고 30%↑ 는 대부분 짐 → 모델이 배워서 처음 보는 거래에서도 골라야 함
+            ts = [mk(i, ch, (rnd.random() < (0.75 if ch < 15 else 0.25))) for i, ch in enumerate(rnd.choice([10, 12, 35, 40]) for _ in range(200))]
+            tl._load = lambda: {"trades": ts}
+            msg = selfmodel.train("US")
+            dd = selfmodel.load("US")
+            assert dd["usable"], dd.get("why")
+            lo, hi = selfmodel.predict("US", {"change": 11, "ratio": 5, "minute": 40}), selfmodel.predict("US", {"change": 38, "ratio": 5, "minute": 40})
+            assert lo["p"] > 0.6 > 0.4 > hi["p"] and "상승률" in hi["why"], (lo, hi, msg)
+            # 아무 관계 없는 무작위 기록이면 '안 씀'
+            ts[:] = [mk(i, rnd.choice([10, 40]), rnd.random() < 0.5) for i in range(200)]
+            store._cache.pop(str(selfmodel._file("US")), None)
+            selfmodel.train("US")
+            assert not selfmodel.load("US")["usable"], "무작위 기록으로 모델을 씀"
+            assert selfmodel.predict("US", {"change": 10}) is None
+        finally:
+            selfmodel._file, tl._load = o
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

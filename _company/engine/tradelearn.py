@@ -599,7 +599,8 @@ def daily_review(day: str, cfg: dict, mode: str, use_ai: bool = True) -> dict:
         _save(d)
 
     if use_ai and (today or missed):
-        rep["text"] = _ai_text(rep, [p for p in proposals if p])
+        rep["text"] = (_ai_text(rep, [p for p in proposals if p]) if cfg.get("claude_trading", True) is not False
+                       else _plain_text(rep, [p for p in proposals if p]))   # 🧠 Claude 없이: 숫자로 쓴 복기
         with _lock:
             d = _load()
             for r in d["reviews"]:
@@ -607,6 +608,20 @@ def daily_review(day: str, cfg: dict, mode: str, use_ai: bool = True) -> dict:
                     r["text"] = rep["text"]
             _save(d)
     return rep
+
+
+def _plain_text(rep: dict, proposals: list[dict]) -> str:
+    """Claude 없이 쓰는 하루 복기 (숫자만)"""
+    t = rep.get("today") or {}
+    out = [f"오늘 거래 {t.get('n', 0)}건" + (f" · 승률 {t['win_rate']}% · 평균 {t['avg']:+.2f}%" if t.get("n") else "")]
+    for name, key in (("청산 유형", "by_exit"), ("상승률 구간", "by_change"), ("거래량 구간", "by_ratio")):
+        g = {k: v for k, v in (rep.get(key) or {}).items() if isinstance(v, dict) and v.get("n")}
+        if g:
+            best = max(g.items(), key=lambda kv: kv[1].get("avg", 0)); worst = min(g.items(), key=lambda kv: kv[1].get("avg", 0))
+            out.append(f"{name}: 좋음 {best[0]}({best[1]['n']}건 {best[1]['avg']:+.2f}%) · 나쁨 {worst[0]}({worst[1]['n']}건 {worst[1]['avg']:+.2f}%)")
+    if proposals:
+        out.append("규칙 조정 제안: " + ", ".join(f"{p.get('label', '')} {p.get('from')}→{p.get('to')}" for p in proposals[:3]))
+    return "\n".join(out)
 
 
 def _ai_text(rep: dict, proposals: list[dict]) -> str:

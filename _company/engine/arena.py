@@ -457,7 +457,7 @@ def step(c: dict, market: str, cands: dict, quotes: dict, minutes, day: str, pri
                 break
             calls += 1; seen.append(s); start.append(s)
         d["calls"][day] = calls
-        due = voice_due(c, d, day) if out else {}
+        due = voice_due(c, d, day) if out and c.get("claude_trading", True) is not False else {}   # 🗣️ 의견은 Claude 쓸 때만
         if out or start or changed or due:   # ⚡ 바뀐 게 있을 때만 파일 쓰기 (매 바퀴 수백 KB 쓰지 않게 · 메모리엔 이미 반영)
             _save(market, d)
     if due and _voice:   # 🗣️ 의견 생긴 AI → 뒤에서 물어보고 바로 채팅으로
@@ -561,7 +561,11 @@ def _decide(c: dict, market: str, sym: str, cd: dict, price: float, day: str, ai
                       + "참가자:\n" + "\n".join(f"- {a['id']} ({a['name']}): {a['persona']}" + (f" | {a['rec']}" if a["rec"] else "")
                                                 + (f" | 🔰 기록 적음 (거래 {a['n']}건)" if a["n"] < mt else "") for a in asked)
                       + '\n형식: {"참가자id": true/false, ...} (성격에 맞을 때만 true)')
-            got = ai_fn(prompt) if ai_fn else None
+            if c.get("claude_trading", True) is False:   # 🧠 Claude 없이: 성격 글의 규칙 카드 + 자체 모델
+                from . import selfmodel
+                got = selfmodel.arena_votes(market, asked, cd)
+            else:
+                got = ai_fn(prompt) if ai_fn else None
             if not isinstance(got, dict):
                 return
             r = got
@@ -619,7 +623,8 @@ def kick(c: dict, market: str, sym: str, cd: dict, price: float, day: str, ai_fn
         seen.append(sym); d["calls"] = {day: calls + 1}
         _save(market, d)
     _pending[f"{market}:{sym}"] = time.time()
-    threading.Thread(target=_decide, args=(c, market, sym, cd, price, day, ai_fn or ai_json), daemon=True, name="arena-ai").start()
+    fn = ai_fn or (ai_json if c.get("claude_trading", True) is not False else None)
+    threading.Thread(target=_decide, args=(c, market, sym, cd, price, day, fn), daemon=True, name="arena-ai").start()
     return True
 
 

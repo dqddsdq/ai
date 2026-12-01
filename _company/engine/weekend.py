@@ -157,7 +157,7 @@ def run(log=print) -> dict:
                     r["replay"] = f"📼 과거 장 복습 실패: {type(e).__name__}"
                 try:   # 🏟️ AI 리그: 꼴찌 탈락 · 1등 변형 투입 · 챔피언
                     from . import arena
-                    r["arena"] = arena.evolve(at.config(), m, arena.ai_json, tl.add_lesson, tl.lessons_text(m, 8))
+                    r["arena"] = arena.evolve(at.config(), m, arena.ai_json if at.config().get("claude_trading") else None, tl.add_lesson, tl.lessons_text(m, 8))
                 except Exception as e:
                     r["arena"] = f"🏟️ AI 리그 정리 실패: {type(e).__name__}"
                 try:
@@ -168,8 +168,8 @@ def run(log=print) -> dict:
                     r["score"] = extras.scorecard_text(m, sc)
                 except Exception as e:
                     r["score"] = f"성적표 실패 {type(e).__name__}"
-                r["ai"] = _ai_review(m, r)
-                if at.config().get("notes_council", True):   # 📒 이번 주 교훈까지 넣고 AI 셋이 회의해서 공유 노트 정리
+                r["ai"] = _ai_review(m, r) if at.config().get("claude_trading") else ""   # 🧠 Claude 없이: 숫자 복기만
+                if at.config().get("notes_council", True) and at.config().get("claude_trading"):   # 📒 이번 주 교훈까지 넣고 AI 셋이 회의해서 공유 노트 정리
                     try:
                         from . import notes_council
                         r["notes"] = notes_council.run_and_post(at.config(), m, log=log).get("message", "")

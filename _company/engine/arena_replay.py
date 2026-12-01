@@ -196,7 +196,13 @@ def run(c: dict, market: str, log=print, limit: int | None = None, ai_fn=None) -
                       + (f"공유 노트: {notes[:800]}\n" if notes else "")
                       + "참가자:\n" + "\n".join(f"- {a['id']} ({a['name']}): {a['persona']}" for a in alive)
                       + '\n형식: {"참가자id": true/false, ...} (성격에 맞을 때만 true)')
-            r = (ai_fn or arena.ai_json)(prompt)
+            if c.get("claude_trading", True) is False and not ai_fn:   # 🧠 Claude 없이: 규칙 카드 + 자체 모델
+                from . import selfmodel
+                asked = [{"id": a["id"], "persona": a["persona"]} for a in alive]
+                r = selfmodel.arena_votes(market, asked, {"features": {"change": x.get("change"), "ratio": x.get("ratio"), "pre": x.get("pre"),
+                                                                        "minute": x.get("minute")}})
+            else:
+                r = (ai_fn or arena.ai_json)(prompt)
             if not isinstance(r, dict):
                 continue
             n_ok += 1

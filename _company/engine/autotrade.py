@@ -36,7 +36,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from . import backtest as bt
-from . import arena, edge, extras, news, picker, shadow, store, toss
+from . import arena, edge, extras, news, picker, selfmodel, shadow, store, toss
 from . import tradelearn as tl
 from .agents import COMPANY_DIR, SHARED_DIR
 
@@ -138,6 +138,7 @@ DEFAULTS = {
     "ai_tp_guard_floor": 0.3,      #    +이 % 까지 밀리면 무조건 팔기 (손절·마감 정리·하루 손실 한도는 그대로 먼저)
     "ai_tp_min_trades": 10,        #    test 비교가 이 건수 이상 쌓이고
     "ai_tp_margin_pct": 0.3,       #    AI 쪽이 평균 이 %p 이상 나으면 자동으로 on
+    "claude_trading": False,       # 🧠 매매·리그·복기에 Claude 쓰기 (끄면 자체 학습 모델·규칙·통계로 · 대화·코딩 개선은 계속 Claude)
     "ai_decide": True,             # 🤖 거래마다 AI 판단: 사기 전 살지·얼마나, 보유 중 일찍 팔지 (손절·마감 정리·한도는 못 바꿈)
     "ai_max_per_hour": 30,         #   AI 판단 시간당 최대 횟수 (넘으면 규칙대로)
     "ai_hold_check_min": 5,        #   보유 종목을 AI 가 다시 보는 간격(분)
@@ -1969,7 +1970,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 else ("HOLD", "마감 30분 전부터는 새로 안 삼")
         else:
             side, reason = "HOLD", "선택 종목 아님"
-        if held["qty"] > 0 and c["ai_take_profit"] != "off" and c["ai_decide"] and not dry:   # 🤖 AI 익절
+        if held["qty"] > 0 and c["ai_take_profit"] != "off" and c["ai_decide"] and c.get("claude_trading") and not dry:   # 🤖 AI 익절
             if side in ("SELL", "SELL_PART"):
                 nt = _no_tp(c)
                 if style == "swing":
@@ -2212,7 +2213,13 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 results.append(f"{sym}: 살 돈이 부족해요 (가능 {budget:,.0f}원, 1주 {buy_px * f:,.0f}원)"); continue
             chart_id, why = "", ""
             if c["ai_decide"] and not arena_pick:   # 🤖 AI 판단 (AI 리그 실전 AI 가 이미 판단했으면 건너뜀): 차트·조건·기대 수익률 보고 살지·얼마나 (따로 생각 → 손절 확인은 안 멈춤)
-                dec = _ai_async(("buy", market, sym), _ai_decide_buy, sym, cands[sym], price, c)
+                if c.get("claude_trading"):
+                    dec = _ai_async(("buy", market, sym), _ai_decide_buy, sym, cands[sym], price, c)
+                else:   # 🧠 자체 모델 (바로 · 모델을 아직 못 쓰면 None → 규칙대로)
+                    try:
+                        dec = selfmodel.decide(market, cands[sym], minutes)
+                    except Exception:
+                        dec = None
                 if dec == "PENDING":
                     results.append(f"{sym}: 🤖 AI 가 판단 중 (끝나면 바로 다시 확인)"); continue
                 if dec:
@@ -2234,7 +2241,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                     if qty < 1:
                         results.append(f"{sym}: AI 가 줄인 금액으론 1주도 못 사요"); continue
                     size_note += f" · 🤖 AI 금액 {mult * 100:.0f}%"
-            elif c["ai_chart_check"] and style == "surge" and not arena_pick:   # 📊 AI 가 1분봉 차트 그림을 직접 보고 판단
+            elif c["ai_chart_check"] and c.get("claude_trading") and style == "surge" and not arena_pick:   # 📊 AI 가 1분봉 차트 그림을 직접 보고 판단
                 ok, why, chart_id = _ai_chart_ok(sym, reason, price)
                 tl.flag_watch(wday, sym, ai="찬성" if ok else "반대", why=why)
                 if not ok:
@@ -2248,7 +2255,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                     else:
                         event("AI 차트 반대", f"{sym} 매수 보류 — {why}", symbol=sym, chart=chart_id)
                         results.append(f"{sym}: 📊 AI 가 차트 보고 반대 — {why}"); continue
-            if c["ai_check"]:
+            if c["ai_check"] and c.get("claude_trading"):
                 ok, why2 = _ai_ok(sym, side, reason, price)
                 if not ok:
                     event("AI 반대", f"{sym} 매수 보류 — {why2}", symbol=sym); results.append(f"{sym}: AI 반대 — {why2}"); continue
@@ -2372,7 +2379,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
             results += _stop_track(quotes, minutes)
         except Exception as e:
             results.append(f"🧯 손절 추적 오류: {type(e).__name__}: {e}")
-    if c["ai_take_profit"] == "test" and c["ai_decide"] and not dry:
+    if c["ai_take_profit"] == "test" and c["ai_decide"] and c.get("claude_trading") and not dry:
         try:
             results += _ghost_step(c, market, minutes)
         except Exception as e:
@@ -2535,7 +2542,7 @@ def overview() -> dict:
             "learn": tl.overview(s["day"], "live" if c["mode"] == "live" else "paper", c["market"]),
             "market": c["market"], "markets": c["markets"], "cands": s.get("cands", {}), "swing": s.get("swing") or {}, "style": s.get("style", {}),
             "brief": {m: _brief(m) for m in c["markets"]}, "lab": lab_overview(), "preflight": s.get("preflight") or {},
-            "scorecard": _scorecard_safe(c, s), "gates": extras.gate_text(c["market"], s["day"]), "edge": _edge_text(c["market"]), "arena": _arena_ov(c["market"]), "arena_replay": _replay_text(c["market"]), "rules": extras.rule_history(8),
+            "scorecard": _scorecard_safe(c, s), "gates": extras.gate_text(c["market"], s["day"]), "edge": _edge_text(c["market"]), "selfmodel": _sm_text(c["market"]), "arena": _arena_ov(c["market"]), "arena_replay": _replay_text(c["market"]), "rules": extras.rule_history(8),
             "lanes": lanes_overview(c["market"]), "lessons": tl.lessons(c["market"], 10), "notes_core": tl.core(c["market"]),"halted_lane": s.get("halted_lane") or {},
             "stop_slip": _stop_slip_safe(), "entry_regime": _entry_regime_safe()}
 
@@ -2579,7 +2586,7 @@ def _review_job(day: str, c: dict, mode_key: str) -> None:
     except Exception as e:
         event("오류", f"복기 실패: {type(e).__name__}: {e}")
     try:   # 🤝 두 AI 교차 복기 → 공유 노트
-        if config()["lane_cross_review"]:
+        if config()["lane_cross_review"] and config().get("claude_trading"):
             _cross_review(day, c["market"])
     except Exception as e:
         event("오류", f"교차 복기 실패: {type(e).__name__}: {e}")
@@ -2587,6 +2594,12 @@ def _review_job(day: str, c: dict, mode_key: str) -> None:
         lane_auto(c["market"])
     except Exception as e:
         event("오류", f"AI 자동 조정 실패: {type(e).__name__}: {e}")
+    try:   # 🧠 자체 모델 다시 학습 (처음 보는 거래로 시험해서 통과해야 씀)
+        m_s = selfmodel.train(c["market"])
+        if m_s:
+            event("판단 점검", m_s)
+    except Exception as e:
+        event("오류", f"자체 모델 학습 실패: {type(e).__name__}: {e}")
     try:   # 🎯 판단 질 점검: AI 반대 검증 · 지는 구간 차단 · 승률 추정 보정
         for m_ in edge.review(c["market"]):
             event("판단 점검", m_)
@@ -3062,7 +3075,7 @@ LABELS = {"live_quality": "실전은 강한 신호만", "live_quality_change": "
           "time_stop_up_pct": "시간 손절 최소 상승(%)", "stop_slip_pct": "손절 매도 지정가 여유(%)", "stop_resell_sec": "매도 재주문(초)",
           "surge_min_change_regular": "정규장 급등 최소 상승률(%)", "surge_buy_cutoff_min": "급등주 매수 마감(분)", "open_weak_skip": "초반 약세장 건너뛰기", "open_weak_min": "초반 기준(분)", "open_weak_idx_pct": "초반 지수 -%면 안 삼","regime_on": "시장 분위기 필터", "regime_half_pct": "지수 -%면 급등주 절반", "regime_stop_pct": "지수 -%면 급등주 안 삼",
           "tod_filter": "지는 시간대 피하기", "max_per_sector": "같은 업종 최대 보유", "backup_on": "매일 백업", "weekly_report": "주간 성적표",
-          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
+          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
           "max_order_krw": "한 번 주문 최대(원)", "max_position_krw": "종목당 최대(원)", "max_orders_per_day": "하루 매수 횟수",
           "max_daily_loss_pct": "하루 손실 한도(예산 %)", "max_daily_loss_krw": "하루 손실 한도(원)", "stop_loss_pct": "손절(%)",
           "take_profit_pct": "남은 물량 익절(%)", "partial_tp_pct": "나눠 팔기 수익률(%)", "partial_tp_ratio": "나눠 팔기 비율",
@@ -3125,6 +3138,12 @@ def _engine_one() -> str:
             rt_ = _ar.text(c["market"])
             if rt_:
                 lines.append(rt_)
+        except Exception:
+            pass
+        try:
+            sm_ = selfmodel.text(c["market"])
+            if sm_:
+                lines.append(sm_)
         except Exception:
             pass
         et_ = _edge_text(c["market"])
@@ -3518,6 +3537,13 @@ def _replay_text(market: str) -> str:
         return ""
 
 
+def _sm_text(market: str) -> str:
+    try:
+        return selfmodel.text(market)
+    except Exception:
+        return ""
+
+
 def _edge_text(market: str) -> str:
     try:
         return edge.text(market)
@@ -3545,7 +3571,8 @@ def _arena_step(c: dict, market: str, cands: dict, quotes: dict, minutes, day: s
         return []
     try:
         return arena.step(c, market, {} if exits_only else cands, quotes, minutes, day,
-                          price_fn=lambda xs: toss.prices(xs), ai_fn=arena.ai_json, extra={} if exits_only else (hot or {}))
+                          price_fn=lambda xs: toss.prices(xs), ai_fn=arena.ai_json if c.get("claude_trading") else None,
+                          extra={} if exits_only else (hot or {}))
     except Exception as e:
         return [f"🏟️ AI 리그 오류: {type(e).__name__}: {e}"]
 
