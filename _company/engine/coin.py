@@ -29,7 +29,7 @@ BOOK = 1_000_000.0
 MAX_POS = 3
 SLIP = 0.05          # % 한쪽 (호가 위에 더)
 LOSS_COOLDOWN = 30 * 60
-SCAN_EVERY = 60      # 초 · 1분봉 후보 확인 간격
+SCAN_EVERY = 40      # 초 · 1분봉 후보 확인 간격 (잦은 매매용으로 조금 자주)
 SCAN_TOP = 25        # 오늘 많이 오른 순 이만큼만 1분봉 받음
 _lock = threading.Lock()
 _thread = None
@@ -46,6 +46,12 @@ STRATS = [
     {"id": "P2", "name": "큰 상승 뒤 눌림", "day": 15, "pull": (-6.0, -2.0), "ret5": 0.5, "tp": 5.0, "sl": 3.0, "trail": 2.0, "hold": 120, "time_min": 45},
     {"id": "B1", "name": "대형 코인 추세", "majors": ["btc", "eth", "xrp", "sol"], "ret30": 1.0, "tp": 2.0, "sl": 1.5, "trail": 1.0, "hold": 120, "time_min": 60},
     {"id": "R0", "name": "🎲 무작위 대조군", "rand": 0.15, "tp": 3.0, "sl": 2.0, "trail": 1.5, "hold": 60, "time_min": 20},
+    # ⚡ 잦은 매매 (수수료가 낮을 때): 호가 차이가 아주 좁은 코인만 · 작게 먹고 바로 나옴 · 이익 보고 판 코인은 바로 다시 살 수 있음
+    {"id": "S1", "name": "잦은 매매 +0.4%", "ret5": 0.3, "vol": 1.5, "max_spread": 0.12, "tp": 0.4, "sl": 0.4, "trail": 9.0, "hold": 10, "time_min": 5},
+    {"id": "S2", "name": "잦은 매매 +0.6%", "ret5": 0.3, "vol": 1.5, "max_spread": 0.12, "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8},
+    {"id": "S3", "name": "잦은 매매 +0.8%", "ret5": 0.5, "vol": 2.0, "max_spread": 0.12, "tp": 0.8, "sl": 0.6, "trail": 9.0, "hold": 20, "time_min": 10},
+    {"id": "S4", "name": "잦은 매매 +1.0%", "ret5": 0.5, "vol": 2.0, "max_spread": 0.12, "tp": 1.0, "sl": 0.8, "trail": 9.0, "hold": 30, "time_min": 15},
+    {"id": "R1", "name": "🎲 잦은 매매 대조군", "rand": 0.2, "max_spread": 0.12, "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8},
 ]
 
 
@@ -105,6 +111,8 @@ def features(coin: str, tk: dict, bars: list[dict]) -> dict | None:
 
 
 def _wants(s: dict, f: dict, rnd: random.Random) -> bool:
+    if s.get("max_spread") is not None and float(f.get("spread", 9.9)) > s["max_spread"]:   # 호가 차이가 넓으면 작게 먹는 전략은 손해
+        return False
     if s.get("rand") is not None:
         return rnd.random() < s["rand"]
     if s.get("majors"):
@@ -174,7 +182,8 @@ def step(c: dict, log=print, rnd: random.Random | None = None) -> list[str]:
             and (t["ask"] / t["bid"] - 1) * 100 <= 0.5]
     pool.sort(key=lambda kt: -((kt[1]["last"] / kt[1]["first"] - 1) if kt[1]["first"] else 0))
     majors = {"btc", "eth", "xrp", "sol"}
-    picks = [k for k, _ in pool[:SCAN_TOP]] + [k for k, _ in pool if k in majors]
+    by_value = sorted(pool, key=lambda kt: -kt[1]["value"])[:15]   # ⚡ 잦은 매매용: 거래 많은(호가 촘촘한) 코인
+    picks = [k for k, _ in pool[:SCAN_TOP]] + [k for k, _ in pool if k in majors] + [k for k, _ in by_value]
     feats = {}
     for coin in dict.fromkeys(picks):
         try:
@@ -225,9 +234,10 @@ def overview() -> dict:
         st_ = stats(v["trades"])
         rows.append({"id": s["id"], "name": s["name"], "held": len(v["pos"]), **st_,
                      "rule": f"익절 {s['tp']:g}% · 손절 {s['sl']:g}% · 최대 {s['hold']}분"})
-    ctrl = next((r for r in rows if r["id"] == "R0"), {})
-    for r in rows:
-        r["edge"] = round(r["avg"] - ctrl["avg"], 2) if r.get("n", 0) >= 5 and ctrl.get("n", 0) >= 5 else None
+    by_id = {r["id"]: r for r in rows}
+    for r in rows:   # 잦은 매매(S) 는 잦은 매매 대조군(R1) 과, 나머지는 R0 과 비교
+        ctrl = by_id.get("R1" if r["id"].startswith("S") else "R0", {})
+        r["edge"] = round(r["avg"] - ctrl["avg"], 2) if r.get("n", 0) >= 5 and ctrl.get("n", 0) >= 5 and r["id"] not in ("R0", "R1") else None
     rows.sort(key=lambda r: (-(r.get("n", 0) >= 5), -(r.get("avg") or -99)))
     return {"rows": rows, "t": d.get("t", ""), "candidates": len(_cache.get("feats") or {})}
 
