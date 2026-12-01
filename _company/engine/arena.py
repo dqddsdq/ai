@@ -940,10 +940,19 @@ def _brief_core(a: dict, ctrl_avg: float, hl: float) -> str:
     ontime = [t for t in ts if t.get("late") is False and t.get("spike_min") is not None]
     if late or ontime:
         sits += (" · " if sits else "") + " · ".join(f"{nm} {len(g)}건 {_avg(g):+.2f}%" for nm, g in (("늦은 진입", late), ("제때 진입", ontime)) if g)
+    # ⏳ 시간 청산 건의 보유 중 최고 수익률(MFE) — 익절 기준이 너무 높은지 판단 근거
+    tx = [t for t in ts if t.get("why") == "시간" and t.get("hi_in") is not None]
+    tline = ""
+    if tx:
+        mf = sorted(float(t["hi_in"]) for t in tx)
+        half = sum(1 for m in mf if m >= a["tp"] / 2)
+        tline = (f"\n  시간 청산 {len(tx)}건: 보유 중 최고 평균 {st.fmean(mf):+.2f}% (중간값 {mf[len(mf) // 2]:+.2f}%) · "
+                 f"익절 {a['tp']}%의 절반 넘긴 건 {half}건 · 청산 때 평균 {st.fmean(float(t.get('exit_r') or 0) for t in tx):+.2f}%"
+                 f" · 청산 뒤 고점 평균 {st.fmean(float(t.get('after_hi') or 0) for t in tx):+.2f}%")
     return (f"- {a['id']} ({a['name']}) 성격: {a['persona']}\n"
             f"  지금 규칙: 익절 {a['tp']}% 손절 {a['sl']}% 최대 {a['hold']}분" + (f" · 스스로 정한 규칙: {habits}" if habits else "") + "\n"
             f"  성적: {sc['n']}건 · 최근 평균 {sc['wavg']:+.2f}% · 승률 {sc['win']}% · 대조군 대비 {sc['wavg'] - ctrl_avg:+.2f}%p · 평균 보유 {mins}분\n"
-            f"  파는 이유: {', '.join(f'{k} {v}' for k, v in whys.items()) or '없음'}" + (f"\n  상황별: {sits}" if sits else ""))
+            f"  파는 이유: {', '.join(f'{k} {v}' for k, v in whys.items()) or '없음'}" + (f"\n  상황별: {sits}" if sits else "") + tline)
 
 
 VOICE_PROMPT = """AI 리그 참가자가 방금 쌓인 자기 성적을 보고 사장님께 바로 의견을 보낼지 정해요. 참가자마다 자기 성적만 보고 따로 답하세요.
