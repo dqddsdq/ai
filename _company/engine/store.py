@@ -46,17 +46,24 @@ def _from_backups(path: Path):
     return None
 
 
+STAT_TTL = 1.0   # 같은 파일을 1초 안에 또 읽으면 디스크 확인 생략 (이 앱이 쓴 건 메모리에 바로 반영되니 밖에서 바꾼 것만 최대 1초 늦게 보임)
+
+
 def load(path: Path, default=dict) -> dict:
     """메모리에 있으면 그대로, 파일이 바뀌었으면 다시 읽기. 없거나 깨졌으면 백업 → 기본값"""
     path = Path(path)
     key = str(path)
     with _lock:
+        e = _cache.get(key)
+        now = time.monotonic()
+        if e and e["data"] is not None and now - e.get("chk", -9) < STAT_TTL:   # ⚡ 방금(1초 안) 확인했으면 파일 확인 생략
+            return e["data"]
         try:
             mt = path.stat().st_mtime_ns
         except FileNotFoundError:
             mt = None
-        e = _cache.get(key)
         if e and e["data"] is not None and (e["mt"] == mt or e.get("writing")):   # 지금 쓰는 중이면 메모리 것이 최신
+            e["chk"] = now
             return e["data"]
         data, fixed = None, False
         if mt is not None:

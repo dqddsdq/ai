@@ -170,7 +170,27 @@ def _full(p: dict, c: dict) -> dict:
     return {k: p.get(k, c.get(k)) for k in TUNE_KEYS if k in p or k in c}
 
 
+_ph_cache: dict = {}
+
+
 def _phash(p: dict, c: dict) -> str:
+    """조합 지문 (⚡ 같은 조합·같은 실전 값이면 다시 계산 안 함)"""
+    try:
+        key = (tuple(sorted(p.items())), tuple(c.get(k) for k in TUNE_KEYS))
+        hit = _ph_cache.get(key)
+        if hit is not None:
+            return hit
+    except TypeError:   # 목록 같은 값이 섞이면 그냥 계산
+        key = None
+    h = _phash_calc(p, c)
+    if key is not None:
+        if len(_ph_cache) > 5000:
+            _ph_cache.clear()
+        _ph_cache[key] = h
+    return h
+
+
+def _phash_calc(p: dict, c: dict) -> str:
     f = _full(p, c)
     if not f.get("swing_trail_vol"):   # 꺼짐(기본)은 예전 조합과 같은 값으로 (기존 기록·정리 목록 유지)
         f.pop("swing_trail_vol", None)
