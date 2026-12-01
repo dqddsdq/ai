@@ -115,6 +115,7 @@ DEFAULTS = {
     "arena_replay_market": True,   #    🌐 우리가 고른 후보가 모자라면 시장 전체(거래 많은 150종목)의 과거 급등일로 채움
     "relook": True,                # 🔁 부드러운 관문에 걸리면 한 번 더 판단 (자체 모델이 확실하면 삼 · 매수 가뭄이면 가상으로 배움)
     "hist_samples": True,          # 📚 기대 수익 계산에 시장 전체 과거 급등일 표본(지금 매도 규칙으로 시뮬레이션)을 0.3 무게로
+    "perf_report": True,           # 📊 매일 성적 요약(% 만 · 금액·잔고·계좌 없음)을 GitHub 에 → Claude 가 매일 확인·개선
     "paper_learn": True,           # 📘 가상 장부는 기대 마이너스여도 최소 금액으로 사서 계속 배움 (학습 멈춤 방지 · 실전은 그대로 건너뜀)
     "swing_auto_off": True,        # 📉 1호 스윙(가상)이 30일·30건↑ 평균 마이너스면 자동으로 쉬게
     "arena_on": True,              # 🏟️ AI 리그: 성격 다른 AI 들이 가상으로만 매매 → 매주 꼴찌 탈락·1등 변형 투입
@@ -2750,11 +2751,25 @@ def _review_job(day: str, c: dict, mode_key: str) -> None:
             event("판단 점검", m_s)
     except Exception as e:
         event("오류", f"자체 모델 학습 실패: {type(e).__name__}: {e}")
+    try:   # 📊 성적 요약 (% 만) → GitHub 로 올라가서 Claude 가 매일 확인·개선 (판단 점검 뒤에 다시 한 번 씀)
+        if config().get("perf_report", True):
+            from . import perfreport
+            perfreport.write(c["market"])
+    except Exception as e:
+        event("오류", f"성적 요약 실패: {type(e).__name__}: {e}")
     try:   # 🎯 판단 질 점검: AI 반대 검증 · 지는 구간 차단 · 승률 추정 보정
         for m_ in edge.review(c["market"]):
             event("판단 점검", m_)
     except Exception as e:
         event("오류", f"판단 점검 실패: {type(e).__name__}: {e}")
+    try:   # 📊 판단 점검까지 반영한 성적 요약 다시 쓰기 + 바로 GitHub 에 올리기
+        if config().get("perf_report", True):
+            from . import gitsync, perfreport
+            perfreport.write(c["market"])
+            if gitsync.enabled():
+                threading.Thread(target=lambda: gitsync.push("성적 요약"), daemon=True, name="perf-push").start()
+    except Exception as e:
+        event("오류", f"성적 요약 올리기 실패: {type(e).__name__}: {e}")
     try:   # 📚 과거 시장 표본 (거래 많은 종목의 과거 급등일 · 지금 매도 규칙으로) → 기대 수익 계산에 0.3 무게로 (뒤에서)
         if config().get("hist_samples", True):
             from . import histsample
@@ -3222,7 +3237,7 @@ LABELS = {"live_quality": "실전은 강한 신호만", "live_quality_change": "
           "time_stop_up_pct": "시간 손절 최소 상승(%)", "stop_slip_pct": "손절 매도 지정가 여유(%)", "stop_resell_sec": "매도 재주문(초)",
           "surge_min_change_regular": "정규장 급등 최소 상승률(%)", "surge_buy_cutoff_min": "급등주 매수 마감(분)", "open_weak_skip": "초반 약세장 건너뛰기", "open_weak_min": "초반 기준(분)", "open_weak_idx_pct": "초반 지수 -%면 안 삼","regime_on": "시장 분위기 필터", "regime_half_pct": "지수 -%면 급등주 절반", "regime_stop_pct": "지수 -%면 급등주 안 삼",
           "tod_filter": "지는 시간대 피하기", "max_per_sector": "같은 업종 최대 보유", "backup_on": "매일 백업", "weekly_report": "주간 성적표",
-          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "paper_learn": "가상은 기대 마이너스여도 배우려고 삼", "hist_samples": "기대 수익에 과거 시장 표본 쓰기", "relook": "관문에 걸리면 한 번 더 판단", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
+          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "paper_learn": "가상은 기대 마이너스여도 배우려고 삼", "perf_report": "성적 요약(%만) GitHub 에 올리기", "hist_samples": "기대 수익에 과거 시장 표본 쓰기", "relook": "관문에 걸리면 한 번 더 판단", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
           "max_order_krw": "한 번 주문 최대(원)", "max_position_krw": "종목당 최대(원)", "max_orders_per_day": "하루 매수 횟수",
           "max_daily_loss_pct": "하루 손실 한도(예산 %)", "max_daily_loss_krw": "하루 손실 한도(원)", "stop_loss_pct": "손절(%)",
           "take_profit_pct": "남은 물량 익절(%)", "partial_tp_pct": "나눠 팔기 수익률(%)", "partial_tp_ratio": "나눠 팔기 비율",

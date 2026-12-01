@@ -152,7 +152,13 @@ def GitHub_동기화는_코드만():
     from . import gitsync
     for p in gitsync.SYNC_PATHS:
         assert not any(n in p for n in gitsync.NEVER), p
-        assert p.startswith(("_company/engine", "_company/tests")) or p.startswith("_company/_agents/trader/") or p == "_company/requirements.txt", p
+        assert p.startswith(("_company/engine", "_company/tests")) or p.startswith("_company/_agents/trader/") or p in ("_company/requirements.txt", "_company/reports"), p
+    # 📊 성적 요약(사장님 허락: % 만): 금액·잔고·수량·가격·계좌·토큰은 빠져야 함
+    from . import perfreport
+    dirty = {"cash_krw": 1, "qty": 3, "nested": [{"price": 9, "avg": 1.5, "note": "현금 1,234,000원 남음"}], "account_seq": 7, "token": "x", "pnl": 2.1}
+    cl = perfreport._clean(dirty)
+    assert "cash_krw" not in cl and "qty" not in cl and "account_seq" not in cl and "token" not in cl and cl["pnl"] == 2.1, cl
+    assert "price" not in cl["nested"][0] and "원" not in cl["nested"][0]["note"] and cl["nested"][0]["avg"] == 1.5, cl
     for n in (".env", "_cache/", "autotrade.json", "sessions/", "memory.md"):
         assert n in gitsync.NEVER, n
 

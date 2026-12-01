@@ -24,7 +24,8 @@ BRANCH = "claude/build-ai-qnubm7"
 REMOTE = "sync"                                # '깃허브 연결.bat' 이 만든 원격 이름 (원래 있던 origin 은 안 건드림)
 URL = "https://github.com/dqddsdq/ai.git"
 SYNC_PATHS = ["_company/engine", "_company/tests", "_company/_agents/trader/prompt.md", "_company/_agents/trader/goal.md",
-              "_company/_agents/trader/team.json", "_company/requirements.txt"]
+              "_company/_agents/trader/team.json", "_company/requirements.txt",
+              "_company/reports"]   # 📊 성적 요약 (% 만 · 금액·잔고·계좌 없음 — 사장님 허락) → Claude 가 매일 읽고 개선
 NEVER = (".env", "_cache/", "autotrade.json", "sessions/", "improvements.json", "tool_requests.json", "memory.md")
 _lock = threading.Lock()
 STATUS = {"last": "", "msg": "", "ok": None}
