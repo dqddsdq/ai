@@ -44,7 +44,7 @@ CONFIG = SHARED_DIR / "autotrade.json"
 STATE = COMPANY_DIR / "_cache" / "autotrade_state.json"
 KST = timezone(timedelta(hours=9))
 DEFAULTS = {
-    "v": 10,                        # 설정 형식 버전 (예전 기본값 자동 갱신용)
+    "v": 11,                        # 설정 형식 버전 (예전 기본값 자동 갱신용)
     "mode": "off",
     "markets": ["US", "KR"],       # 동시에 돌릴 시장 (국장 09:00~15:30 · 미장 프리장 포함 저녁~새벽, 시장마다 기록·한도·정지 따로)
     "market": "US",                # (내부용) 지금 처리 중인 시장 — 설정 화면에서는 markets 를 씀
@@ -117,7 +117,7 @@ DEFAULTS = {
     "hist_samples": True,          # 📚 기대 수익 계산에 시장 전체 과거 급등일 표본(지금 매도 규칙으로 시뮬레이션)을 0.3 무게로
     "coin_on": True,               # 🪙 코인 가상 매매 (코인원 공개 시세 · 키·주문 없음 · 24시간 · 전략 8개 비교)
     "coin_min_value": 300000000,   #    하루 거래대금 이 원 이상 코인만
-    "coin_fee_pct": 0.01,          #    코인 수수료(%) 사고팔 때 각각 (사장님 확인: 코인원 0.01% · 바뀌면 고치기)
+    "coin_fee_pct": 0.02,          #    코인 수수료(%) 사고팔 때 각각 — 코인원 Open API 기본 0.02% (지금은 이벤트 0% 지만 끝나도 맞게 보수적으로 · 수수료 안내 페이지 기준)
     "perf_report": True,           # 📊 매일 성적 요약(% 만 · 금액·잔고·계좌 없음)을 GitHub 에 → Claude 가 매일 확인·개선
     "paper_learn": True,           # 📘 가상 장부는 기대 마이너스여도 최소 금액으로 사서 계속 배움 (학습 멈춤 방지 · 실전은 그대로 건너뜀)
     "swing_auto_off": True,        # 📉 1호 스윙(가상)이 30일·30건↑ 평균 마이너스면 자동으로 쉬게
@@ -361,7 +361,10 @@ def config() -> dict:
     if int(c.get("v", 1)) < 10:   # 🪙 코인 수수료 0.2% → 0.01% (사장님 확인)
         if c.get("coin_fee_pct") in (0.2, None):
             out["coin_fee_pct"] = 0.01
-    out["v"] = 10
+    if int(c.get("v", 1)) < 11:   # 🪙 코인원 수수료 안내: Open API 기본 0.02% (이벤트 0%) → 0.02% 로
+        if c.get("coin_fee_pct") in (0.2, 0.01, None):
+            out["coin_fee_pct"] = 0.02
+    out["v"] = 11
     return out
 
 
