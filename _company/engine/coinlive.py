@@ -35,6 +35,12 @@ SELL_FLOOR = 1.0  # % 매수1호가 아래로 이 이하로는 안 팜 (못 팔�
 MAX_SLOTS = 10   # 동시에 가질 코인 수 최대 (원화가 많아도 이만큼 나눠서)
 _lock = threading.Lock()
 _err = {"n": 0, "t": 0.0}
+_diag: dict = {"signal": "", "skip": "", "err": "", "buy": ""}   # 🔎 왜 안 사는지 화면에 보여 주기용 (메모리만)
+
+
+def _d(k: str, msg: str) -> str:
+    _diag[k] = datetime.now(KST).strftime("%m-%d %H:%M:%S ") + msg
+    return ""
 
 
 def _file():
@@ -185,11 +191,15 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
     """가상 전략 sid 가 coin 을 샀을 때 → 실전도 살지"""
     with _lock:
         d = load()
-        if _status_ok(c, d):
-            return ""
+        blk = _status_ok(c, d)
+        if blk:
+            return _d("skip", f"{sid} 가 {coin.upper()} 샀지만 실전 안 함 — {blk}")
         chosen, _ = pick(c, rows, d)
-        if sid not in chosen or coin in d["pos"]:
+        _d("signal", f"{sid} 가상 매수 {coin.upper()}")
+        if sid not in chosen:
             return ""
+        if coin in d["pos"]:
+            return _d("skip", f"{coin.upper()} 이미 실전 보유")
         t = tk.get(coin) or {}
         if not t.get("ask"):
             return ""
@@ -197,7 +207,7 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
         try:
             mk = _market(coin)
             if not mk["ok"]:
-                return ""
+                return _d("skip", f"{coin.upper()} 거래 정지·점검 중")
             b0 = _bal()
             cash = b0.get("KRW", 0)   # 현금(원화)만 · 빌려서 사는 건 없음
             budget = float(c.get("coin_live_budget_krw", 0) or 0) or (cash + used)   # 0 = 계좌 원화 전부
@@ -205,10 +215,10 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
                 d["day_base"] = budget
             slots = max(1, min(MAX_SLOTS, int(budget // (MIN_ORDER * 1.1))))
             if len(d["pos"]) >= slots:
-                return ""
+                return _d("skip", f"자리 다 참 ({len(d['pos'])}/{slots} · 원화가 더 있으면 늘어남)")
             amt = int(min(budget / slots, budget - used, cash * 0.995))
             if amt < max(MIN_ORDER, mk["min"]) * 1.02:
-                return ""
+                return _d("skip", f"원화 부족 (살 수 있는 돈 {amt:,}원 · 최소 주문 {max(MIN_ORDER, mk['min']):,.0f}원)")
             oid = _order("BUY", coin, amount=amt, limit_price=_tick_round(t["ask"] * (1 + BUY_CAP / 100), mk["unit"], up=False))
             time.sleep(0.6)
             b1 = _bal()
@@ -223,7 +233,7 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
             spent = got * float(od.get("average_executed_price") or 0)
             if got <= 0:
                 log(f"💰🪙 실전 매수 체결 안 됨 ({coin.upper()}) — 가격 한도 안에 물량 없음")
-                return ""
+                return _d("skip", f"{coin.upper()} 체결 안 됨 (가격 한도 안에 물량 없음)")
         px = spent / got
         d["pos"][coin] = {"qty": got, "cost": spent, "px": px, "hi": px, "t": time.time(), "at": _now(), "sid": sid, "oid": oid,
                           "tp": float(paper_pos.get("tp") or strat["tp"]), "sl": strat["sl"], "trail": strat["trail"],
@@ -231,12 +241,14 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
         d["last"] = _now()
         store.save(_file(), d)
     msg = f"💰🪙 실전 매수 {coin.upper()} ({strat['name']} 따라) {spent:,.0f}원"
+    _d("buy", f"{coin.upper()} {spent:,.0f}원")
     log(msg)
     return msg
 
 
 def _note_err(log, what: str, e: Exception) -> None:
     _err["n"] += 1
+    _d("err", f"{what}: {type(e).__name__}: {str(e)[:100]}")
     if _err["n"] in (1, 5, 20, 100) or time.time() - _err["t"] > 600:
         log(f"💰🪙 실전 {what} 오류 ({_err['n']}번째): {type(e).__name__}: {str(e)[:120]}")
         _err["t"] = time.time()
@@ -319,7 +331,7 @@ def status(c: dict, rows: list[dict], tk: dict) -> dict:
         pos.append({"coin": coin.upper(), "sid": p["sid"], "cost": round(p["cost"]), "mins": round((time.time() - p["t"]) / 60),
                     "ret": round((bid / p["px"] - 1) * 100, 2) if bid else None, "tp": p["tp"], "sl": p["sl"]})
     done = [t for t in d["trades"] if t.get("ret") is not None]
-    return {"on": bool(c.get("coin_live")), "keys": has_keys(), "block": st_, "chosen": chosen, "why": why, "pos": pos,
+    return {"on": bool(c.get("coin_live")), "keys": has_keys(), "block": st_, "chosen": chosen, "why": why, "pos": pos, "diag": dict(_diag),
             "recent": list(reversed(d["trades"][-20:])), "n": len(done),
             "avg": round(sum(t["ret"] for t in done) / len(done), 2) if done else None,
             "win": round(sum(t["ret"] > 0 for t in done) / len(done) * 100) if done else None,

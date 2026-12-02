@@ -1609,8 +1609,17 @@ async function renderCoin(fillForm = true) {
       + (r.ret != null ? ` · 평단 대비 ${sg(r.ret)}` : "") + (r.locked ? ` <span class="muted">(주문에 묶인 것 있음)</span>` : "") + `</div>`).join("")
       + (a.err ? `<div class="muted">⚠️ ${esc(a.err)}</div>` : "")
     : `<span class="muted">${esc(a.msg || "")}</span>`;
-  const L = d.live || {};
-  $("#coin-live").innerHTML = `<div>${L.on ? "🟢 켜짐" : "⚪ 꺼짐"}${L.block && L.block !== "꺼짐" ? " · ⚠️ " + esc(L.block) : ""} · ${esc(L.why || "")}</div>` + (d.evolved ? `<div class="muted">🧬 자동 학습: 변형 전략 ${d.evolved}개 생김 · 은퇴 ${d.retired}개${d.evo_t ? " · 마지막 " + esc(d.evo_t) : ""}</div>` : "")
+  const L = d.live || {}, R = d.run || {}, G = L.diag || {};
+  const diag = [];   // 🔎 왜 안 사나
+  if (!R.thread) diag.push("❌ 코인 엔진이 안 돌고 있어요 — 🔄 동기화 뒤 앱을 다시 켜 주세요");
+  else if (R.exit_ago == null || R.exit_ago > 30) diag.push("⚠️ 시세 확인이 " + (R.exit_ago == null ? "아직 한 번도" : R.exit_ago + "초째") + " 안 됨 (인터넷·코인원 접속 확인)");
+  if (R.err) diag.push("⚠️ 엔진 오류: " + R.err);
+  if (L.on === false) diag.push("⚪ 실전이 꺼져 있어요 — 아래 '코인 실전 켜기' 체크 → 저장");
+  if (L.keys === false) diag.push("🔑 코인원 키가 없어요 — 🧰 도구 화면에 액세스 토큰·시크릿 키");
+  if (G.err) diag.push("⚠️ 실전 오류: " + G.err + " (키 권한: 잔고 조회·주문 조회·주문 · IP 제한이면 이 PC IP 넣었는지)");
+  if (G.skip) diag.push("⏭️ 마지막으로 안 산 이유: " + G.skip);
+  diag.push(G.signal ? "📡 마지막 가상 매수 신호: " + G.signal + (G.buy ? " · 💰 마지막 실전 매수: " + G.buy : "") : "📡 앱 켠 뒤 아직 가상 매수 신호 없음 (조건 맞는 코인 나올 때까지 기다리는 중 — 보통 몇 분~수십 분)");
+  $("#coin-live").innerHTML = `<div style="margin-bottom:6px">${diag.map(x => `<div>${esc(x)}</div>`).join("")}</div><div>${L.on ? "🟢 켜짐" : "⚪ 꺼짐"}${L.block && L.block !== "꺼짐" ? " · ⚠️ " + esc(L.block) : ""} · ${esc(L.why || "")}</div>` + (d.evolved ? `<div class="muted">🧬 자동 학습: 변형 전략 ${d.evolved}개 생김 · 은퇴 ${d.retired}개${d.evo_t ? " · 마지막 " + esc(d.evo_t) : ""}</div>` : "")
     + (L.n ? `<div>끝난 실전 ${L.n}건 평균 ${sg(L.avg)} · 승률 ${L.win}% · 오늘 ${won(L.pnl_today)} · 누적 ${won(L.total_pnl)}</div>` : "")
     + (L.pos || []).map(p => `<div>📂 <b>${esc(p.coin)}</b> · ${esc(p.sid)} · ${won(p.cost)} · ${p.mins}분째 · 지금 ${sg(p.ret)} <span class="muted">(익절 +${(+p.tp).toFixed(2)}% · 손절 −${p.sl}%)</span></div>`).join("")
     + (L.recent || []).slice(0, 10).map(t => `<div><span class="muted">${esc((t.out || "").slice(5, 16))}</span> <b>${esc((t.coin || "").toUpperCase())}</b> · ${esc(t.why || "")} ${t.ret == null ? "" : sg(t.ret)}${t.pnl != null ? " " + won(t.pnl) : ""}</div>`).join("");

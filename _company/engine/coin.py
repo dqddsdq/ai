@@ -427,7 +427,11 @@ def overview() -> dict:
     d = load()
     rows = _rows(d)
     rows.sort(key=lambda r: (r["retired"], -(r.get("n", 0) >= 5), -(r.get("avg") or -99)))
-    return {"rows": rows, "t": d.get("t", ""), "candidates": len(_cache.get("feats") or {}),
+    now = time.time()
+    run = {"exit_ago": round(now - _cache["ok_매도 확인"]) if _cache.get("ok_매도 확인") else None,
+           "scan_ago": round(now - _cache["ok_후보 찾기"]) if _cache.get("ok_후보 찾기") else None,
+           "err": _cache.get("err_후보 찾기") or _cache.get("err_매도 확인") or "", "thread": bool(_thread and _thread.is_alive())}
+    return {"rows": rows, "t": d.get("t", ""), "candidates": len(_cache.get("feats") or {}), "run": run,
             "evolved": len(d.get("evolved") or []), "retired": len(d.get("retired") or []), "evo_t": d.get("evo_at", "")}
 
 
@@ -476,8 +480,10 @@ def start(log=print) -> None:
                     for m in fn(c):
                         log(m)
                     fails = 0
+                    _cache[f"ok_{name}"] = time.time()   # 🔎 화면 진단: 마지막으로 잘 돈 시각
                 except Exception as e:
                     fails += 1
+                    _cache[f"err_{name}"] = f"{datetime.now(KST).strftime('%m-%d %H:%M:%S')} {type(e).__name__}: {str(e)[:100]}"
                     if fails in (1, 10, 100, 1000):
                         log(f"🪙 코인 {name} 오류 ({fails}번째): {type(e).__name__}: {str(e)[:120]}")
             every = max(floor, float(c.get(every_key, default)))
