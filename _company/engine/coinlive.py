@@ -347,3 +347,25 @@ def pct_summary() -> dict:
         by.setdefault(t.get("why", "?"), []).append(float(t["ret"]))
     return {"n": len(r), "avg": round(sum(r) / len(r), 2) if r else None, "win": round(sum(x > 0 for x in r) / len(r) * 100) if r else None,
             "by_exit": {k: {"n": len(v), "avg": round(sum(v) / len(v), 2)} for k, v in by.items()}}
+
+
+def text(c: dict, rows: list[dict]) -> str:
+    """💬 채팅 봇용 한 줄 요약 (% 만 · 금액·잔고 없음) — 코인 질문에 답할 수 있게"""
+    try:
+        st_ = status(c, rows, {})
+    except Exception as e:
+        return f"💰 코인 실전: 상태 확인 오류 {type(e).__name__}"
+    g = st_.get("diag") or {}
+    parts = [f"💰 코인 실전(코인원): {'켜짐' if st_['on'] else '꺼짐'}", f"키 {'있음' if st_['keys'] else '없음'}"]
+    if st_["on"] and st_.get("block"):
+        parts.append(f"막힘: {st_['block']}")
+    parts.append(st_.get("why") or "")
+    if st_.get("n"):
+        parts.append(f"끝난 실전 {st_['n']}건 평균 {st_['avg']:+.2f}% 승률 {st_['win']}%")
+    parts.append(f"지금 실전 보유 {len(st_.get('pos') or [])}개")
+    for k, lab in (("signal", "마지막 가상 매수 신호"), ("buy", "마지막 실전 매수"), ("skip", "마지막으로 안 산 이유"), ("err", "마지막 실전 오류")):
+        if g.get(k):
+            v = g[k] if k != "buy" else " ".join(g[k].split(" ")[:3])   # 실전 매수는 시각·코인만 (금액 빼고)
+            parts.append(f"{lab}: {v}")
+    parts.append("규칙: 현금만·출금 없음·봇이 산 수량만 팜·🪙 화면에서만 켬 · 지금 잘하는 가상 상위 3 전략을 따라 삼")
+    return " · ".join(p for p in parts if p)

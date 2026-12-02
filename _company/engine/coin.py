@@ -459,7 +459,10 @@ def text() -> str:
     rows = [r for r in ov["rows"] if r.get("n")]
     if not rows:
         return "🪙 코인 가상 매매: 아직 끝난 거래 없음"
-    return "🪙 코인 가상 매매: " + " · ".join(f"{r['name']} {r['n']}건 {r['avg']:+.2f}%" for r in rows[:5])
+    run = ov.get("run") or {}
+    tail = f" · 🧬 변형 {ov.get('evolved', 0)}개·은퇴 {ov.get('retired', 0)}개" + ("" if run.get("thread") else " · ⚠️ 코인 엔진 멈춤")
+    return "🪙 코인 가상 매매(전략끼리 경쟁·6시간마다 자동 진화): " + " · ".join(
+        f"{r['name']} {r['n']}건 {r['avg']:+.2f}%{' (은퇴)' if r.get('retired') else ''}" for r in rows[:6]) + tail
 
 
 def start(log=print) -> None:

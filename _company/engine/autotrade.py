@@ -3408,6 +3408,11 @@ def _engine_one() -> str:
         try:
             from . import coin as _coin
             lines.append(_coin.text())
+            try:
+                from . import coinlive as _cl
+                lines.append(_cl.text(c, _coin.overview()["rows"]))
+            except Exception:
+                pass
         except Exception:
             pass
         try:
