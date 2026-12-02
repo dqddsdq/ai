@@ -166,6 +166,23 @@
       ]
     },
     {
+      "id": "finnhub",
+      "name": "Finnhub (미국 실적 발표 일정)",
+      "type": "api_key",
+      "env": "FINNHUB_API_KEY",
+      "signup": "https://finnhub.io/register",
+      "teams": [
+        "stock-us"
+      ],
+      "free": true,
+      "desc": "미장 실적 발표일 확인 → 발표 앞둔 스윙은 안 삼 (무료 키 · 조회만)",
+      "steps": [
+        "finnhub.io/register 에서 무료 가입 (직접)",
+        "대시보드의 API Key 복사",
+        "🧰 도구 화면의 Finnhub 칸에 붙여넣기 (채팅엔 붙이지 마세요)"
+      ]
+    },
+    {
       "id": "healthcheck",
       "name": "헬스체크 (PC 꺼짐 알림)",
       "type": "api_key",

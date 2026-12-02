@@ -1102,6 +1102,59 @@ def 윈도우_액세스_거부여도_저장되고_안_멈춤():
         store.errors()
 
 
+@case
+def 조기손절_시험후_자동켜짐_상한가VI_실적관문():
+    import os
+    from . import gates
+    o = (gates._file, gates._earn_file, os.environ.get("FINNHUB_API_KEY"), gates._fetch_calendar)
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            gates._file = lambda: Path(d) / "es.json"
+            gates._earn_file = lambda: Path(d) / "earn.json"
+            c = {"stop_loss_pct": 3.0, "early_stop": "auto"}
+            sell = {"m_buy_share": 0.2, "m_ob_imb": 0.5}
+            assert gates.early_stop("A", "KR", 100, 99, c, sell) == ""          # -1%: 아직 멀음
+            assert gates.early_stop("A", "KR", 100, 98, c, {"m_buy_share": 0.6, "m_ob_imb": 0.6}) == ""   # 압력 없음
+            assert gates.early_stop("A", "KR", 100, 98, c, {}) == ""            # 특징 모르면 그대로
+            for i in range(15):                                                  # 시험: 일찍 나왔으면 -2%, 실제는 -4% 손절
+                assert gates.early_stop(f"S{i}", "KR", 100, 98, c, sell) == ""  # auto 지만 아직 증거 없음 → 기록만
+                gates.settle(f"S{i}", "KR", 96, "손절")
+            s = gates.stats()
+            assert s["n"] == 15 and s["avg"] == 2.0 and s["win"] == 1.0, s
+            assert gates.active(c) and not gates.active({**c, "early_stop": "test"}) and not gates.active({**c, "early_stop": "off"})
+            fired = [gates.early_stop(f"L{i}", "KR", 100, 98, c, sell) for i in range(6)]
+            assert sum(1 for x in fired if "손절" in x) == 4, fired              # 켜짐 + 3번 중 1번은 계속 기록만
+            assert gates.early_stop("L0", "KR", 100, 98, c, sell) == ""          # 같은 보유는 한 번만
+            assert gates.early_stop("Z", "KR", 100, 98, {**c, "early_stop": "off"}, sell) == ""
+            for i in range(40):                                                  # 나빠지면(일찍 나온 뒤 반등) 다시 꺼짐
+                gates.early_stop(f"B{i}", "KR", 100, 98, {**c, "early_stop": "test"}, sell)
+                gates.settle(f"B{i}", "KR", 103, "익절")
+            assert not gates.active(c)
+            g = gates.entry_gate
+            assert "상한가" in g("X", "KR", "surge", {"m_up_room": 2.0, "m_vi_room": 5}, {})
+            assert "VI" in g("X", "KR", "surge", {"m_up_room": 20, "m_vi_room": 0.5}, {})
+            assert g("X", "KR", "surge", {"m_up_room": 20, "m_vi_room": 5}, {}) == ""
+            assert g("X", "KR", "surge", {"m_up_room": 2.0}, {"limit_gate": False}) == ""
+            assert g("X", "KR", "surge", {}, {}) == ""
+            os.environ.pop("FINNHUB_API_KEY", None)
+            assert g("AAPL", "US", "swing", {}, {}) == ""                        # 키 없으면 막지 않음
+            from datetime import date, timedelta
+            soon, far = (date.today() + timedelta(days=1)).isoformat(), (date.today() + timedelta(days=9)).isoformat()
+            cal = gates.parse_calendar({"earningsCalendar": [{"symbol": "AAPL", "date": soon, "hour": "amc"}, {"symbol": "MSFT", "date": far}]})
+            os.environ["FINNHUB_API_KEY"] = "test"
+            gates._fetch_calendar = lambda: cal
+            assert "실적" in g("AAPL", "US", "swing", {}, {}) and "마감 후" in g("AAPL", "US", "swing", {}, {})
+            assert g("MSFT", "US", "swing", {}, {}) == "" and g("AAPL", "US", "surge", {}, {}) == ""
+            assert g("AAPL", "US", "swing", {}, {"earnings_gate": False}) == ""
+            assert "조기 손절" in gates.text(c)
+        finally:
+            gates._file, gates._earn_file, gates._fetch_calendar = o[0], o[1], o[3]
+            if o[2] is None:
+                os.environ.pop("FINNHUB_API_KEY", None)
+            else:
+                os.environ["FINNHUB_API_KEY"] = o[2]
+
+
 def run(verbose: bool = True) -> tuple[int, int, list[str]]:
     fails = []
     for fn in CASES:
