@@ -322,8 +322,19 @@ def 공시_확인이_느려도_매매가_안_멈춤():
         t0 = time.time()
         r = news.peek("ZZZTEST", "US")
         assert r.get("pending") and time.time() - t0 < 0.5, r
+
+        def fake(sym, m):   # 빠른 종목은 0.2초 · 느린 종목은 3초
+            time.sleep(0.2 if sym == "ZZFAST" else 3)
+            with news._lock:
+                news._mem[f"{m}:{sym}"] = (time.time(), {"ok": True, "bad": [], "items": []})
+        news.check = fake
+        t0 = time.time()
+        g = news.peek_many(["ZZFAST", "ZZSLOW"], "US", wait=1.0)
+        assert g["ZZFAST"].get("ok") and g["ZZSLOW"].get("pending") and time.time() - t0 < 1.5, g
     finally:
         news.check = orig
+        for k in ("US:ZZZTEST", "US:ZZFAST", "US:ZZSLOW"):
+            news._mem.pop(k, None)
 
 
 # ── 매도 규칙 ──────────────────────────────────────────

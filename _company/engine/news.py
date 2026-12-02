@@ -207,6 +207,22 @@ def peek(sym: str, market: str) -> dict:
     return {"ok": False, "pending": True, "bad": [], "items": []}
 
 
+def peek_many(syms: list[str], market: str, wait: float = 2.0) -> dict:
+    """여러 종목을 한꺼번에(동시에) 확인 시작 → 최대 wait 초만 기다림 (보통 1초 안에 끝남)
+    → 급등주가 '확인 중' 으로 한 바퀴(1분)를 통째로 놓치지 않게 · 그래도 늦으면 그 종목만 '확인 중'"""
+    out = {s: peek(s, market) for s in syms}
+    end = time.time() + max(0.0, wait)
+    while time.time() < end and any(v.get("pending") for v in out.values()):
+        time.sleep(0.1)
+        for s, v in out.items():
+            if v.get("pending"):
+                with _lock:
+                    hit = _mem.get(f"{market}:{s}")
+                if hit and time.time() - hit[0] < TTL:
+                    out[s] = hit[1]
+    return out
+
+
 def note(nw: dict | None) -> str:
     """주문 이유·AI 판단에 붙일 한 줄"""
     if not nw or not nw.get("ok"):

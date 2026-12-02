@@ -2045,8 +2045,10 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                            + " — 묶음 기준: " + " / ".join(gs[:3]) + " → 종목 고유값이 아니라 같은 조건 구간의 지난 거래로 계산됨")
     picked = sorted(cands, key=lambda k: (cands[k]["est"]["ev"], cands[k]["score"]), reverse=True)
     if c["news_on"] and not exits_only and news.enabled(market):   # 📰 상위 후보 공시 확인 (20분 보관) → 실전·그림자·AI 판단 공통
-        for k in [k for k in picked if k not in pos][:8]:
-            cands[k]["news"] = news.peek(k, market)   # 기다리지 않음 (처음엔 '확인 중', 다음 바퀴에 결과)
+        top = [k for k in picked if k not in pos][:8]
+        got = news.peek_many(top, market, wait=0 if exits_only else 2.0)   # 8종목 동시에 · 최대 2초만 기다림 (늦으면 다음 바퀴)
+        for k in top:
+            cands[k]["news"] = got[k]
             if cands[k]["news"].get("ok"):
                 cands[k]["features"]["news"] = "악재" if cands[k]["news"]["bad"] else "있음" if cands[k]["news"]["items"] else "없음"
     if not exits_only:   # 💱 상위 후보 호가 스프레드 (1분 보관 · 가상 체결을 현실에 가깝게)
