@@ -29,17 +29,42 @@ if errorlevel 1 (
 )
 
 echo [2/3] 이 폴더를 동기화 브랜치에 연결 (지금 있는 파일은 하나도 안 지워요)
-git symbolic-ref HEAD refs/heads/claude/build-ai-qnubm7
-git reset -q --mixed sync/claude/build-ai-qnubm7
-git branch -q --set-upstream-to=sync/claude/build-ai-qnubm7 2> nul
+set "B=claude/build-ai-qnubm7"
+set "CUR="
+git rev-parse -q --verify HEAD > nul 2>&1
+if not errorlevel 1 for /f %%b in ('git rev-parse --abbrev-ref HEAD') do set "CUR=%%b"
+if /i "%CUR%"=="%B%" goto SETTLE
+git symbolic-ref HEAD refs/heads/%B%
+git reset -q --mixed sync/%B%
+:SETTLE
+git branch -q --set-upstream-to=sync/%B% 2> nul
 
-echo [3/3] PC 코드를 GitHub 에 올리기 (코드 폴더만)
-cd _company
-set "PY=python"
-py -3 --version > nul 2>&1 && set "PY=py -3"
-%PY% -c "from engine import gitsync as g; r = g.push('PC 처음 연결'); print(r['message'])"
+echo [3/3] 코드 맞추기 - PC 에만 다른 코드는 GitHub 백업 브랜치에 보관하고, 코드는 GitHub 최신으로
+set "P=_company/engine _company/tests _company/_agents/trader/prompt.md _company/_agents/trader/goal.md _company/_agents/trader/team.json _company/requirements.txt"
+git add -A -- %P%
+git diff --cached --quiet || git commit -q -m "PC 코드 (연결 때 보관)"
+set "AHEAD=0"
+for /f %%n in ('git rev-list --count sync/%B%..HEAD') do set "AHEAD=%%n"
+if not "%AHEAD%"=="0" goto BACKUP
+git merge -q --ff-only sync/%B%
+echo        GitHub 최신 코드로 맞췄어요
+goto FIN
+:BACKUP
+for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmm"') do set "TS=%%i"
+git push -q sync HEAD:refs/heads/pc-backup/%TS%
+if errorlevel 1 (
+  echo [오류] PC 코드 백업 올리기 실패 - 아무것도 안 바꾸고 멈춰요. GitHub 로그인을 확인하세요.
+  pause
+  exit /b 1
+)
+git branch -f pc-backup-%TS% HEAD
+git reset -q --mixed sync/%B%
+git checkout sync/%B% -- %P%
+echo        PC 에만 있던 코드는 GitHub 'pc-backup/%TS%' 에 보관했고, 코드는 GitHub 최신으로 맞췄어요
+echo        Claude 에게 "백업 pc-backup/%TS% 확인해줘" 라고 하면 필요한 것만 합쳐요
+:FIN
 
 echo.
 echo [완료] 이제 앱이 1시간마다, 그리고 자동 개선이 적용될 때마다 GitHub 와 자동으로 맞춰요.
-echo        🛠️ 개선 화면의 'GitHub 동기화' 버튼으로 바로 할 수도 있어요.
+echo        다음부터는 앱 화면 왼쪽 '이 PC' 에서 버튼으로 다 할 수 있어요.
 pause

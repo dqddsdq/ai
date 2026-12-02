@@ -408,7 +408,7 @@ def 추가_관문은_사는_것만_줄임():
 def 켜기끄기_설정은_전부_저장됨():
     from . import autotrade as at
     import inspect
-    src = inspect.getsource(at.save_config)
+    src = inspect.getsource(getattr(at, "_save_config", at.save_config))
     assert "isinstance(v, bool)" in src, "새로 추가한 켜기/끄기 설정이 저장 목록에서 빠지면 안 돼요"
 
 

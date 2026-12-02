@@ -31,8 +31,30 @@ _lock = threading.Lock()
 STATUS = {"last": "", "msg": "", "ok": None}
 
 
-def _git(*args, timeout: int = 120) -> tuple[int, str]:
+def git_exe() -> str | None:
+    """git 위치 — PATH 에 없어도 윈도우 흔한 설치 위치까지 찾음 (앱을 Git 설치 전에 켰거나 GitHub Desktop 의 git 만 있을 때)"""
     exe = shutil.which("git")
+    if exe:
+        return exe
+    if os.name != "nt":
+        return None
+    import glob
+    pf, pf86, la = os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), os.environ.get("LOCALAPPDATA", "")
+    cands = [os.path.join(pf, "Git", "cmd", "git.exe"), os.path.join(pf, "Git", "bin", "git.exe"), os.path.join(pf86, "Git", "cmd", "git.exe"),
+             os.path.join(la, "Programs", "Git", "cmd", "git.exe")]
+    if la:
+        cands += sorted(glob.glob(os.path.join(la, "GitHubDesktop", "app-*", "resources", "app", "git", "cmd", "git.exe")), reverse=True)
+    for c in cands:
+        if c and os.path.isfile(c):
+            d = os.path.dirname(c)
+            if d not in os.environ.get("PATH", ""):
+                os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")   # Claude Code 등 다른 도구도 찾게
+            return c
+    return None
+
+
+def _git(*args, timeout: int = 120) -> tuple[int, str]:
+    exe = git_exe()
     if not exe:
         return 127, "git 이 없어요 (Git for Windows 설치 필요)"
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0" if not sys.stdin or not sys.stdin.isatty() else "1"}
@@ -45,7 +67,7 @@ def _git(*args, timeout: int = 120) -> tuple[int, str]:
 
 
 def enabled() -> bool:
-    return (ROOT / ".git").exists() and bool(shutil.which("git")) and _git("remote", "get-url", REMOTE)[0] == 0
+    return (ROOT / ".git").exists() and bool(git_exe()) and _git("remote", "get-url", REMOTE)[0] == 0
 
 
 def _set(ok: bool, msg: str) -> dict:

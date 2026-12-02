@@ -49,7 +49,7 @@ def _conflict() -> str:
 
 
 def status() -> dict:
-    git = bool(shutil.which("git"))
+    git = bool(gs.git_exe())
     on = gs.enabled() if git else False
     out = {"git": git, "connected": on, "os": platform.system(), "sync": dict(gs.STATUS), "conflict": _conflict() if git else "",
            "jobs": {k: {kk: vv for kk, vv in v.items() if kk != "thread"} for k, v in JOBS.items()}}
@@ -95,8 +95,32 @@ def _job(kind: str, fn) -> dict:
 
 # ---------- GitHub 연결 ----------
 
-def _connect(say) -> bool:
-    if not shutil.which("git"):
+def settle(say=print) -> dict:
+    """연결 직후: PC 코드 폴더가 GitHub 와 다르면 (오래된 파일일 수도, PC 자동 개선일 수도 있음)
+    → 그대로 올리면 GitHub 새 코드를 옛 코드로 덮어쓸 수 있어서, 커밋해서 'pc-backup/날짜' 에 보관만 하고 코드는 GitHub 최신으로.
+    (Claude 가 백업을 보고 필요한 것만 합침) · 키·기록·설정은 안 건드림"""
+    with gs._lock:
+        gs._git("add", "-A", "--", *[p for p in gs.SYNC_PATHS if (gs.ROOT / p).exists()])
+        gs._staged_safe()
+        if gs._git("diff", "--cached", "--quiet")[0] == 1:
+            gs._git("commit", "-q", "-m", f"PC 코드 (연결 때 보관, {datetime.now():%Y-%m-%d %H:%M})")
+        _, ahead = gs._git("rev-list", "--count", f"{gs.REMOTE}/{gs.BRANCH}..HEAD")
+        if ahead.strip() in ("", "0"):
+            _, behind = gs._git("rev-list", "--count", f"HEAD..{gs.REMOTE}/{gs.BRANCH}")
+            if behind.strip() not in ("", "0"):
+                gs._git("merge", "-q", "--ff-only", f"{gs.REMOTE}/{gs.BRANCH}")
+                return {"ok": True, "message": "GitHub 최신 코드로 맞췄어요", "changed": True}
+            return {"ok": True, "message": "PC 코드와 GitHub 가 이미 같아요", "changed": False}
+        name = gs._take_github(say)
+        if not name:
+            return {"ok": False, "message": "PC 코드 백업 올리기 실패 — 아무것도 안 바꿨어요 (GitHub 로그인 확인)", "changed": False}
+        gs._set(True, f"연결 · PC 코드는 '{name}' 에 보관")
+        return {"ok": True, "message": f"PC 에만 있던 코드는 GitHub '{name}' 에 보관했고, 코드는 GitHub 최신으로 맞췄어요"
+                                       f" — Claude 에게 '백업 {name} 확인해줘' 라고 하면 필요한 것만 합쳐요", "changed": True}
+
+
+def _connect(say, restart=None) -> bool:
+    if not gs.git_exe():
         say("❌ Git 이 없어요. PowerShell 에서 winget install --id Git.Git -e  또는 git-scm.com 에서 설치한 뒤 다시 눌러 주세요")
         return False
     root = gs.ROOT
@@ -115,16 +139,19 @@ def _connect(say) -> bool:
         say(f"❌ 받기 실패 — 인터넷과 GitHub 로그인을 확인하세요 ({out[-160:]})")
         return False
     _, cur = gs._git("rev-parse", "--abbrev-ref", "HEAD")
-    if cur.strip() != gs.BRANCH:
+    if cur.strip() != gs.BRANCH or gs._git("rev-parse", "-q", "--verify", "HEAD")[0]:
         say("[2/3] 이 폴더를 동기화 브랜치에 연결 (지금 있는 파일은 하나도 안 지워요)")
         gs._git("symbolic-ref", "HEAD", f"refs/heads/{gs.BRANCH}")
         gs._git("reset", "-q", "--mixed", f"{gs.REMOTE}/{gs.BRANCH}")
     else:
         say("[2/3] 이미 동기화 브랜치에 연결돼 있어요")
     gs._git("branch", "-q", f"--set-upstream-to={gs.REMOTE}/{gs.BRANCH}")
-    say("[3/3] PC 코드를 GitHub 에 올리기 (코드 폴더만)")
-    r = gs.push("PC 연결")
+    say("[3/3] 코드 맞추기 — PC 에만 다른 코드가 있으면 GitHub 백업 브랜치에 보관하고, 코드는 GitHub 최신으로")
+    r = settle(say)
     say(("✅ " if r["ok"] else "⚠️ ") + r["message"])
+    if r.get("changed") and restart:
+        say("🔄 코드가 바뀌어서 앱을 다시 켜요 (10~30초 뒤 새로고침)")
+        restart()
     say("완료 — 이제 1시간마다, 그리고 자동 개선이 적용될 때마다 GitHub 와 자동으로 맞춰요")
     return True
 
@@ -225,9 +252,35 @@ def _diag(say) -> bool:
     return rc == 0
 
 
+def _install_git(say) -> bool:
+    """윈도우 기본 설치 도구(winget)로 Git 설치 (무료 · 가입 없음)"""
+    if gs.git_exe():
+        say("✅ Git 이 이미 있어요: " + str(gs.git_exe()))
+        return True
+    if os.name != "nt" or not shutil.which("winget"):
+        say("❌ 자동 설치 도구(winget)가 없어요 — https://git-scm.com/download/win 에서 받아 설치해 주세요 (옵션은 기본값 그대로)")
+        return False
+    say("📦 Git 설치 중… (1~3분 · 관리자 확인 창이 뜨면 '예')")
+    p = subprocess.Popen(["winget", "install", "--id", "Git.Git", "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements"],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    for line in p.stdout:
+        line = line.strip().strip("\r-\\|/ ")
+        if len(line) > 3:
+            say("   " + line[:160])
+    p.wait()
+    if gs.git_exe():
+        say("✅ Git 설치 완료 — 이제 'GitHub 연결' 을 눌러 주세요")
+        return True
+    say("❌ 설치가 안 끝났어요 — https://git-scm.com/download/win 에서 직접 설치해 주세요")
+    return False
+
+
 def start(kind: str, restart=None) -> dict:
+    if kind == "git":
+        return _job(kind, _install_git)
     if kind == "connect":
-        return _job(kind, _connect)
+        return _job(kind, lambda say: _connect(say, restart))
     if kind == "fix":
         return _job(kind, lambda say: _fix(say, restart))
     if kind == "diag":
