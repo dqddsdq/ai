@@ -1155,6 +1155,57 @@ def 조기손절_시험후_자동켜짐_상한가VI_실적관문():
                 os.environ["FINNHUB_API_KEY"] = o[2]
 
 
+@case
+def 선생회의_근거_제안은_그림자로만():
+    from . import council, arena, shadow
+    o = (council._file, council._wk_file, arena.load, shadow.add_seeds, council._teachers)
+    seeded = []
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            council._file = lambda m: Path(d) / f"c_{m}.json"
+            council._wk_file = lambda: Path(d) / "wk.json"
+            day = "2026-12-01"
+            rows = []
+            for i in range(20):
+                good = i % 2 == 0
+                rows.append({"day": day, "sym": f"S{i}", "t": i, "votes": {"a1": good, "a2": not good, "ctrl": True},
+                             "res": {"ctrl": 2.0 if good else -2.0, "a1": 2.0 if good else -2.0, "a2": 2.0 if good else -2.0},
+                             "feat": {"m_buy_share": 0.7 if good else 0.3, "change": 10}, "hi": 6.0 if i < 4 else 1.0})
+            arena.load = lambda m, size=None: {"graded": rows, "live": ["a2"], "alive": [{"id": "a1", "name": "눌림목"}, {"id": "a2", "name": "속공"}], "dead": []}
+            council._teachers = lambda m: {"a1": {"name": "눌림목"}, "a2": {"name": "속공"}}
+            shadow.add_seeds = lambda c, m, seeds, name="", origin="": seeded.append((name, seeds, origin)) or 1
+            e = council.evidence("KR", day)
+            assert e["n"] == 20 and e["all_avg"] == 0.0
+            assert e["teachers"][0]["name"] == "눌림목" and e["teachers"][0]["avg"] == 2.0
+            assert e["live"]["avg"] == -2.0 and e["missed"]["n"] == 2      # 실전(속공)은 짝수(이긴 것)를 놓침
+            assert any(f["k"] == "m_buy_share" and f["win"] > f["lose"] for f in e["feat_diff"])
+            assert "놓친 큰 상승" in council.evidence_text(e)
+            c = {"stop_loss_pct": 3.0, "shadow_on": True}
+            ai = lambda p: {"opinions": [{"by": "눌림목", "text": "체결 강도 낮은 건 거르자"}],
+                            "proposals": [{"by": "눌림목", "param": "stop_loss_pct", "value": 99, "why": "x"},
+                                          {"by": "속공", "param": "mode", "value": 1}, {"param": "stop_loss_pct", "value": 3}]}
+            r = council.day_close(c, "KR", ai, day=day)
+            assert r["ok"] and len(r["proposals"]) == 1 and r["proposals"][0]["value"] == 5   # 범위로 자름 · 모르는 칸·같은 값 버림
+            assert r["seeded"] == 1 and seeded[0][1] == [{"stop_loss_pct": 5.0}] and c["stop_loss_pct"] == 3.0   # 설정은 그대로
+            assert not council.day_close(c, "KR", ai, day=day)["ok"]          # 하루 한 번
+            assert council.day_close(c, "US", None, day=day)["ok"]             # Claude 없으면 숫자만
+            assert any("제안" in x for x in council.day_close_text(r))
+            seeded.clear()
+            from datetime import datetime as _dt
+            d_ = council.load("KR"); d_["proposals"][0]["day"] = _dt.now(council.KST).strftime("%Y-%m-%d"); council.store.save(council._file("KR"), d_)
+            calls = []
+            def ai2(p):
+                calls.append(p)
+                return {"turns": [{"by": "눌림목", "text": "P1 찬성", "pick": ["P1"], "new": [{"param": "trail_pct", "value": 4}]},
+                                  {"by": "속공", "text": "동의", "pick": ["P1"]}], "done": len(calls) >= 2}
+            w = council.weekend_debate(c, "KR", ai2)
+            assert w["ok"] and len(calls) == 2 and [p["param"] for p in w["picks"]] == ["stop_loss_pct"]   # 1명만 찬성한 새 제안은 빠짐
+            assert len(seeded) == 1 and seeded[0][0] == "주말토론"
+            assert council.monday_due(_dt(2026, 12, 7, 9, tzinfo=council.KST)) and not council.monday_due(_dt(2026, 12, 8, 9, tzinfo=council.KST))
+        finally:
+            council._file, council._wk_file, arena.load, shadow.add_seeds, council._teachers = o
+
+
 def run(verbose: bool = True) -> tuple[int, int, list[str]]:
     fails = []
     for fn in CASES:

@@ -1255,7 +1255,7 @@ def add_quick_tp(c: dict, market: str) -> int:
         return len(new)
 
 
-def add_seeds(c: dict, market: str, seeds: list[dict]) -> int:
+def add_seeds(c: dict, market: str, seeds: list[dict], name: str = "백테스트", origin: str = "백테스트 추천") -> int:
     """백테스트 상위 조합을 넣기 (기존 조합 기록은 유지 · 넘치면 거래 적은 조합부터 정리 · 예전에 뺀 조합은 안 넣음)"""
     ensure(c, market)
     base = base_params(c)
@@ -1267,7 +1267,7 @@ def add_seeds(c: dict, market: str, seeds: list[dict]) -> int:
             p = _clean({**base, **{k: v for k, v in sd.items() if k in TUNE_KEYS}}, c)
             if p and _phash(p, c) not in have:
                 d["seq"] += 1
-                new.append(_new_variant(f"백테스트{d['seq']}", p, "백테스트 추천"))
+                new.append(_new_variant(f"{name}{d['seq']}", p, origin))
                 have.add(_phash(p, c))
         if not new:
             return 0

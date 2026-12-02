@@ -175,6 +175,16 @@ def run(log=print) -> dict:
                         r["notes"] = notes_council.run_and_post(at.config(), m, log=log).get("message", "")
                     except Exception as e:
                         r["notes"] = f"노트 정리 실패: {type(e).__name__}"
+                if at.config().get("council_on", True) and at.config().get("claude_trading"):   # 🗣️ 선생 주말 토론 (한 주 제안 + 그림자 성적, 최대 3라운드)
+                    try:
+                        from . import arena, council
+                        rd = council.weekend_debate(at.config(), m, arena.ai_json)
+                        r["debate"] = rd.get("message", "")
+                        if rd.get("transcript"):
+                            council.post(m, f"🗣️ 주말 토론 ({'미장' if m == 'US' else '국장'} {datetime.now(KST).strftime('%m-%d')})",
+                                         [rd["message"], "", *rd["transcript"]])
+                    except Exception as e:
+                        r["debate"] = f"주말 토론 실패: {type(e).__name__}"
                 store.save(_file(f"weekend_{m}.json"), {"t": datetime.now(KST).isoformat(timespec="seconds"), **r})
                 out[m] = r
                 flag = "🇺🇸 미장" if m == "US" else "🇰🇷 국장"
@@ -185,7 +195,7 @@ def run(log=print) -> dict:
                        + (f"\n{r['fixloop']}" if r.get("fixloop") else "") + (" (그림자에 추가)" if r.get("fix_seed") else "")
                        + (f"\n📈 {pt}" if pt else "") + (f"\n{r['arena']}" if r.get("arena") else "") + (f"\n{r['replay']}" if r.get("replay") else "")
                        + (f"\n🔎 놓친 종목 {ms['missed']['n']}개 평균 최고 {ms['missed']['up_avg']:+.1f}% vs 산 종목 {ms['bought']['n']}개 {ms['bought'].get('up_avg', 0):+.1f}%" if ms["missed"].get("n") else "")
-                       + (f"\n🤖 {r['ai']}" if r.get("ai") else "") + (f"\n📒 {r['notes']}" if r.get("notes") else ""))
+                       + (f"\n🤖 {r['ai']}" if r.get("ai") else "") + (f"\n📒 {r['notes']}" if r.get("notes") else "") + (f"\n{r['debate']}" if r.get("debate") else ""))
                 notify.send(msg[:3500])
                 at.event("주말 공부", msg[:400])
         _mark_done()
