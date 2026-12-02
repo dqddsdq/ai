@@ -37,7 +37,7 @@ _thread = None
 _cache: dict = {"t": 0.0, "tickers": {}, "scan_t": 0.0, "feats": {}}
 
 # 전략: 진입 조건 + 매도 규칙 (익절 tp · 손절 sl · 수익 지키기 trail(최고 수익이 trail 이상 난 뒤 고점 대비 −trail) · 최대 보유 hold 분 ·
-#       시간 손절: time_min 분 안에 +0.5% 못 가면 정리)
+#       시간 손절: time_min 분 안에 최고 수익이 익절 목표의 절반(최대 +0.5%)도 못 갔고 지금 본전 이하면 정리)
 STRATS = [
     {"id": "M1", "name": "모멘텀 기본", "ret5": 1.5, "vol": 3, "tp": 3.0, "sl": 2.0, "trail": 1.5, "hold": 60, "time_min": 20},
     {"id": "M2", "name": "모멘텀 강하게", "ret5": 2.0, "vol": 4, "tp": 5.0, "sl": 3.0, "trail": 2.0, "hold": 90, "time_min": 30},
@@ -57,6 +57,10 @@ STRATS = [
      "hold": 20, "time_min": 8},
     {"id": "O2", "name": "호가 불균형 강하게", "ob_imb": 0.75, "ret5": 0.2, "max_spread": 0.12, "tp": 1.2, "tp_wall": 2.0, "sl": 0.8, "trail": 9.0,
      "hold": 30, "time_min": 12},
+    # 📉 짧은 눌림 매수 (잦은 매매·호가 쪽 성적이 쫓아 사기에선 비용을 못 넘어서): 5분 급락 + 매수 물량 받침 → 작은 반등
+    {"id": "V1", "name": "눌림 반등 짧게", "dip": 0.8, "ob_min": 0.55, "max_spread": 0.15, "tp": 0.6, "sl": 0.8, "trail": 9.0, "hold": 20, "time_min": 10},
+    {"id": "V2", "name": "급락 반등", "dip": 1.5, "ob_min": 0.55, "max_spread": 0.2, "tp": 1.0, "sl": 1.2, "trail": 9.0, "hold": 30, "time_min": 15},
+    {"id": "V3", "name": "급락 반등 강하게", "dip": 2.5, "ob_min": 0.6, "max_spread": 0.25, "tp": 1.5, "sl": 1.8, "trail": 9.0, "hold": 45, "time_min": 20},
     {"id": "R1", "name": "🎲 잦은 매매 대조군", "rand": 0.2, "max_spread": 0.12, "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8},
 ]
 
@@ -141,11 +145,24 @@ def features(coin: str, tk: dict, bars: list[dict]) -> dict | None:
             "value_eok": round(tk["value"] / 1e8, 1), "hour": datetime.now(KST).hour}
 
 
+def time_bar(tp: float) -> float:
+    """시간 손절 기준: 최고 수익이 이만큼도 못 갔으면 (익절 목표의 절반 · 최대 0.5%) — 작은 익절 전략이 늘 시간 손절로 잘리던 문제"""
+    return min(0.5, float(tp) / 2)
+
+
+def slip() -> float:
+    """🤖 가상 체결 불리함(%) — 실전 체결이 10건↑ 쌓이면 실제 값(중앙값)으로 맞춤 (0.02~0.1) · 없으면 0.05"""
+    v = _cache.get("slip")
+    return float(v) if isinstance(v, (int, float)) else SLIP
+
+
 def _wants(s: dict, f: dict, rnd: random.Random) -> bool:
     if s.get("max_spread") is not None and float(f.get("spread", 9.9)) > s["max_spread"]:   # 호가 차이가 넓으면 작게 먹는 전략은 손해
         return False
     if s.get("rand") is not None:
         return rnd.random() < s["rand"]
+    if s.get("dip") is not None:   # 📉 눌림 매수: 5분 사이 dip% 이상 빠졌는데 매수 물량이 받쳐 줌 (호가 불균형) · 하루 흐름은 크게 무너지지 않음
+        return f["ret5"] <= -s["dip"] and float(f.get("ob_imb") or 0) >= s.get("ob_min", 0.55) and f["day"] >= s.get("day_min", -8)
     if s.get("ob_imb") is not None:
         return float(f.get("ob_imb") or 0) >= s["ob_imb"] and f["ret5"] >= s["ret5"]
     if s.get("majors"):
@@ -161,7 +178,7 @@ EVOLVE_EVERY = 6 * 3600   # 🧬 6시간마다 전략 진화
 EVO_MIN_N = 30            #    이만큼 거래한 전략끼리만 비교
 EVO_MAX = 10              #    변형 전략 최대 수
 MIN_ACTIVE = 6            #    살아 있는 전략(대조군 빼고) 최소 수
-MUT_KEYS = ("tp", "sl", "trail", "hold", "time_min", "ret5", "vol", "ob_imb", "tp_wall", "max_spread", "ret30", "day")
+MUT_KEYS = ("tp", "sl", "trail", "hold", "time_min", "ret5", "vol", "ob_imb", "tp_wall", "max_spread", "ret30", "day", "dip", "ob_min")
 
 
 def all_strats(d: dict | None = None) -> list[dict]:
@@ -177,7 +194,7 @@ def active(d: dict) -> list[dict]:
 
 
 def _ctrl(s: dict) -> str:
-    return s.get("ctrl") or ("R1" if s["id"][0] in "SO" else "R0")
+    return s.get("ctrl") or ("R1" if s["id"][0] in "SOV" else "R0")
 
 
 def evolve(d: dict, rnd: random.Random | None = None) -> list[str]:
@@ -277,7 +294,7 @@ def exits(c: dict) -> list[str]:
                 if not t or not t.get("bid"):
                     continue
                 fee, ev_fee = _fees(c, coin)
-                bid = t["bid"] * (1 - SLIP / 100)
+                bid = t["bid"] * (1 - slip() / 100)
                 r = (bid / p["px"] - 1) * 100
                 if bid > float(p.get("hi") or p["px"]):
                     p["hi"] = bid
@@ -287,7 +304,7 @@ def exits(c: dict) -> list[str]:
                 mins = (now - p["t"]) / 60
                 why = ("익절" if r >= float(p.get("tp") or s["tp"]) else "손절" if r <= -s["sl"] else
                        "수익 지키기" if peak >= s["trail"] and drop <= -s["trail"] else
-                       "시간 손절" if mins >= s["time_min"] and peak < 0.5 else "최대 보유" if mins >= s["hold"] else "")
+                       "시간 손절" if mins >= s["time_min"] and peak < time_bar(p.get("tp") or s["tp"]) and r <= 0.05 else "최대 보유" if mins >= s["hold"] else "")
                 if why:
                     gross = p["qty"] * bid * (1 - fee)
                     ret = (gross / p["cost"] - 1) * 100
@@ -354,12 +371,12 @@ def scan(c: dict, rnd: random.Random | None = None) -> list[str]:
                 if not (t.get("ask") and t.get("bid")):
                     continue
                 fee, _ = _fees(c, coin)
-                cost_rt = (fee * 2) * 100 + SLIP * 2 + (t["ask"] / t["bid"] - 1) * 100   # 🤖 한 번 사고팔 때 드는 비용(%)
+                cost_rt = (fee * 2) * 100 + slip() * 2 + (t["ask"] / t["bid"] - 1) * 100   # 🤖 한 번 사고팔 때 드는 비용(%)
                 if float(s["tp"]) < cost_rt * 1.5:   # 익절 목표가 비용을 못 넘으면 그 전략은 이 코인 안 삼
                     continue
                 if not _wants(s, f, rnd):
                     continue
-                ask = t["ask"] * (1 + SLIP / 100)
+                ask = t["ask"] * (1 + slip() / 100)
                 cost = min(per, v["cash"])
                 qty = cost * (1 - fee) / ask
                 v["cash"] -= cost
@@ -417,7 +434,7 @@ def _rows(d: dict) -> list[dict]:
         rows.append({"id": s["id"], "name": s["name"], "held": len(v["pos"]), **st_, "retired": s["id"] in ret, "ctrl": _ctrl(s),
                      "rule": f"익절 {s['tp']:g}% · 손절 {s['sl']:g}% · 최대 {s['hold']}분"})
     by_id = {r["id"]: r for r in rows}
-    for r in rows:   # 잦은 매매(S)·호가(O) 와 그 변형은 잦은 매매 대조군(R1) 과, 나머지는 R0 과 비교
+    for r in rows:   # 잦은 매매(S)·호가(O)·눌림(V) 와 그 변형은 잦은 매매 대조군(R1) 과, 나머지는 R0 과 비교
         ctrl = by_id.get(r["ctrl"], {})
         r["edge"] = round(r["avg"] - ctrl["avg"], 2) if r.get("n", 0) >= 5 and ctrl.get("n", 0) >= 5 and r["id"] not in CONTROLS else None
     return rows
@@ -446,7 +463,7 @@ def detail() -> dict:
         for coin_, p in v["pos"].items():
             bid = float((tk.get(coin_) or {}).get("bid") or 0)
             pos.append({"strat": names.get(sid, sid), "coin": coin_.upper(), "mins": round((now - p["t"]) / 60),
-                        "ret": round((bid * (1 - SLIP / 100) / p["px"] - 1) * 100, 2) if bid else None, "tp": p.get("tp")})
+                        "ret": round((bid * (1 - slip() / 100) / p["px"] - 1) * 100, 2) if bid else None, "tp": p.get("tp")})
         for t in v["trades"][-40:]:
             recent.append({"strat": names.get(sid, sid), "coin": t["coin"].upper(), "ret": t["ret"], "ret_ev": t.get("ret_ev"),
                            "why": t.get("why"), "mins": t.get("mins"), "out": t.get("out", "")})
@@ -499,6 +516,13 @@ def start(log=print) -> None:
         except Exception:
             pass
         _cache["scan_t"] = time.time()
+        try:   # 🤖 실전 체결로 가상 불리함 맞추기
+            from . import coinlive
+            v = coinlive.slip_est()
+            if v is not None:
+                _cache["slip"] = v
+        except Exception:
+            pass
         out = scan(c)
         with _lock:   # 🧬 6시간마다 전략 진화 (자동 학습)
             d = load()

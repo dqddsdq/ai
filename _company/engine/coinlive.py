@@ -237,7 +237,8 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
         px = spent / got
         d["pos"][coin] = {"qty": got, "cost": spent, "px": px, "hi": px, "t": time.time(), "at": _now(), "sid": sid, "oid": oid,
                           "tp": float(paper_pos.get("tp") or strat["tp"]), "sl": strat["sl"], "trail": strat["trail"],
-                          "hold": strat["hold"], "time_min": strat["time_min"], "miss": 0}
+                          "hold": strat["hold"], "time_min": strat["time_min"], "miss": 0,
+                          "slip_buy": round((px / t["ask"] - 1) * 100 - _fee_real(c, coin), 4)}   # 신호 때 매도1호가보다 얼마나 비싸게 샀나 (수수료 뺀)
         d["last"] = _now()
         store.save(_file(), d)
     msg = f"💰🪙 실전 매수 {coin.upper()} ({strat['name']} 따라) {spent:,.0f}원"
@@ -276,7 +277,7 @@ def tick(c: dict, tk: dict, log=print) -> list[str]:
             mins = (now - p["t"]) / 60
             why = ("익절" if r >= p["tp"] else "손절" if r <= -p["sl"] else
                    "수익 지키기" if peak >= p["trail"] and drop <= -p["trail"] else
-                   "시간 손절" if mins >= p["time_min"] and peak < 0.5 else "최대 보유" if mins >= p["hold"] else "")
+                   "시간 손절" if mins >= p["time_min"] and peak < min(0.5, p["tp"] / 2) and r <= 0.05 else "최대 보유" if mins >= p["hold"] else "")
             if not why:
                 continue
             try:
@@ -306,8 +307,9 @@ def tick(c: dict, tk: dict, log=print) -> list[str]:
             d["streak"] = d["streak"] + 1 if pnl < 0 else 0
             if d["streak"] >= 3 and float(c.get("coin_live_max_loss_pct", 0) or 0) > 0:
                 d["halt_until"], d["streak"] = now + 3600, 0
+            slip_sell = round((1 - (got / sold) / bid) * 100 - _fee_real(c, coin), 4)   # 매수1호가보다 얼마나 싸게 팔렸나 (수수료 뺀)
             d["trades"].append({"coin": coin, "in": p["at"], "out": _now(), "ret": round(ret, 3), "pnl": round(pnl), "why": why,
-                                "sid": p["sid"], "mins": round(mins)})
+                                "sid": p["sid"], "mins": round(mins), "slip_buy": p.get("slip_buy"), "slip_sell": slip_sell})
             d["trades"] = d["trades"][-500:]
             left = p["qty"] - sold
             if left * bid >= MIN_ORDER * 0.5:   # 덜 팔렸으면 남은 것 다음 초에
@@ -369,3 +371,23 @@ def text(c: dict, rows: list[dict]) -> str:
             parts.append(f"{lab}: {v}")
     parts.append("규칙: 현금만·출금 없음·봇이 산 수량만 팜·🪙 화면에서만 켬 · 지금 잘하는 가상 상위 3 전략을 따라 삼")
     return " · ".join(p for p in parts if p)
+
+
+def _fee_real(c: dict, coin: str) -> float:
+    try:
+        from . import coin as _coin
+        return _coin._fees(c, coin)[1] * 100
+    except Exception:
+        return 0.0
+
+
+def slip_est() -> float | None:
+    """🤖 실전 체결이 호가보다 한쪽에 평균 얼마나 불리했나(%) — 최근 20건 중앙값 · 10건↑일 때만 · 0.02~0.1 로 묶음 (가상 계산에 씀)"""
+    xs = []
+    for t in load()["trades"][-20:]:
+        if isinstance(t.get("slip_buy"), (int, float)) and isinstance(t.get("slip_sell"), (int, float)):
+            xs.append((t["slip_buy"] + t["slip_sell"]) / 2)
+    if len(xs) < 10:
+        return None
+    xs.sort()
+    return round(min(0.1, max(0.02, xs[len(xs) // 2])), 4)

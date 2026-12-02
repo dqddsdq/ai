@@ -959,6 +959,27 @@ def 코인_전략_자동_진화():
 
 
 @case
+def 코인_시간손절_눌림_체결보정():
+    import random as _r
+    from . import coin, coinlive
+    assert coin.time_bar(0.4) == 0.2 and coin.time_bar(3.0) == 0.5, "작은 익절 전략은 시간 손절 기준도 작게"
+    v1 = next(x for x in coin.STRATS if x["id"] == "V1")
+    f = {"coin": "a", "ret5": -1.0, "ob_imb": 0.6, "day": -2.0, "spread": 0.05}
+    assert coin._wants(v1, f, _r.Random(1)) and not coin._wants(v1, dict(f, ob_imb=0.4), _r.Random(1)) and not coin._wants(v1, dict(f, ret5=0.2), _r.Random(1))
+    assert coin._ctrl(v1) == "R1"
+    o = coinlive.load
+    try:
+        coinlive.load = lambda: {"trades": [{"slip_buy": 0.01, "slip_sell": 0.03}] * 9}
+        assert coinlive.slip_est() is None, "10건 전엔 기본값"
+        coinlive.load = lambda: {"trades": [{"slip_buy": 0.01, "slip_sell": 0.03}] * 12}
+        assert coinlive.slip_est() == 0.02
+        coinlive.load = lambda: {"trades": [{"slip_buy": 0.5, "slip_sell": 0.5}] * 12}
+        assert coinlive.slip_est() == 0.1, "너무 크면 0.1 로 묶음"
+    finally:
+        coinlive.load = o
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)
