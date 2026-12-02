@@ -1058,6 +1058,8 @@ def serve(port: int = 8765, open_browser: bool = True, phone: bool = False) -> N
     threading.Thread(target=im.auto_worker, args=(log, _restart), daemon=True, name="improve-auto").start()
     from . import gitsync
     threading.Thread(target=gitsync.worker, args=(log, _restart), daemon=True, name="git-sync").start()
+    from . import pcsetup
+    threading.Thread(target=pcsetup.ensure_shortcuts, args=(log,), daemon=True, name="shortcut").start()
     if gitsync.enabled():
         log("🔄 GitHub 동기화 켜짐 — 1시간마다·자동 개선 적용 때 코드만 올리고 받아요")
     if im.auto_on():

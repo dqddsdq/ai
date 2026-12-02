@@ -1321,6 +1321,10 @@ def 이PC_관리_상태와_작업():
     assert "_staged_safe" in Path(pcsetup.__file__).read_text(encoding="utf-8"), "올리기 전 키·기록 거르기"
     if pcsetup._startup_dir() is None:
         assert not pcsetup.autostart(True)["ok"]
+    assert pcsetup.ICON.exists() and pcsetup.ICON.read_bytes()[:4] == b"\x00\x00\x01\x00", "바로가기 아이콘(.ico)"
+    assert "IconLocation" in pcsetup._lnk_script("'x'", "y", 1) and pcsetup._q("a'b") == "'a''b'"
+    if pcsetup.os.name != "nt":
+        assert not pcsetup.desktop_shortcut()["ok"]
 
 
 @case

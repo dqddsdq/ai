@@ -2,7 +2,7 @@
 chcp 65001 > nul
 cd /d "%~dp0"
 rem 윈도우가 켜지면 'AI 시작.bat' 이 자동으로 (작게) 실행되도록 시작 프로그램에 바로가기를 만듭니다.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup') + '\CompanyAI.lnk'); $s.TargetPath='%~dp0autostart.cmd'; $s.WorkingDirectory='%~dp0'; $s.WindowStyle=7; $s.Save()"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup') + '\CompanyAI.lnk'); $s.TargetPath='%~dp0autostart.cmd'; $s.WorkingDirectory='%~dp0'; $s.WindowStyle=7; $s.IconLocation='%~dp0engine\web\app.ico,0'; $s.Save()"
 if errorlevel 1 (
   echo [오류] 바로가기를 못 만들었어요. 이 창을 캡처해서 보여주세요.
 ) else (

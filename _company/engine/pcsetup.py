@@ -209,6 +209,62 @@ def _fix(say, restart=None) -> bool:
     return ok
 
 
+# ---------- 바로가기 (아이콘) ----------
+
+ICON = COMPANY_DIR / "engine" / "web" / "app.ico"
+DESK = "자동매매 AI.lnk"
+
+
+def _ps(script: str) -> subprocess.CompletedProcess:
+    """파워셸 (한글 경로 안전하게 — 인코딩된 명령)"""
+    import base64
+    enc = base64.b64encode(script.encode("utf-16-le")).decode()
+    return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _q(p) -> str:
+    return "'" + str(p).replace("'", "''") + "'"
+
+
+def _lnk_script(where: str, target, style: int) -> str:
+    """where: 바로가기 경로를 만드는 파워셸 식 · 아이콘은 있으면 붙임"""
+    icon = f"$s.IconLocation={_q(str(ICON) + ',0')}; " if ICON.exists() else ""
+    return (f"$p={where}; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($p); $s.TargetPath={_q(target)}; "
+            f"$s.WorkingDirectory={_q(COMPANY_DIR)}; $s.WindowStyle={style}; {icon}$s.Description='자동매매 AI'; $s.Save(); "
+            "if (Test-Path -LiteralPath $p) { 'OK' }")
+
+
+def desktop_shortcut() -> dict:
+    """바탕화면에 '자동매매 AI' 바로가기 (아이콘 포함 · 누르면 AI 시작.bat)"""
+    if os.name != "nt":
+        return {"ok": False, "message": "윈도우에서만 돼요"}
+    where = f"Join-Path ([Environment]::GetFolderPath('Desktop')) {_q(DESK)}"
+    try:
+        r = _ps(_lnk_script(where, COMPANY_DIR / "AI 시작.bat", 1))
+    except Exception as e:
+        return {"ok": False, "message": f"바로가기를 못 만들었어요: {type(e).__name__}"}
+    if "OK" not in (r.stdout or ""):
+        return {"ok": False, "message": f"바로가기를 못 만들었어요: {(r.stderr or r.stdout).strip()[-160:]}"}
+    return {"ok": True, "message": "바탕화면에 '자동매매 AI' 바로가기를 만들었어요 (새 아이콘)"}
+
+
+def ensure_shortcuts(log=print) -> None:
+    """앱 켤 때: 바탕화면 바로가기는 처음 한 번만 만들고 (지우면 다시 안 만듦), 자동 실행 바로가기가 있으면 아이콘만 새로 붙임"""
+    if os.name != "nt":
+        return
+    mark = COMPANY_DIR / "_cache" / "shortcut_icon.done"
+    if not mark.exists():
+        r = desktop_shortcut()
+        log("🖼️ " + r["message"])
+        if r["ok"]:
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(datetime.now().isoformat(), encoding="utf-8")
+    sd = _startup_dir()
+    if sd and (sd / LNK).exists():
+        autostart(True)
+
+
 # ---------- 자동 실행 ----------
 
 def autostart(on: bool) -> dict:
@@ -222,12 +278,8 @@ def autostart(on: bool) -> dict:
         except OSError as e:
             return {"ok": False, "message": f"못 지웠어요: {e}"}
         return {"ok": True, "message": "자동 실행을 껐어요 — PC 를 켜도 자동으로 안 켜져요"}
-    target = COMPANY_DIR / "autostart.cmd"
-    ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{str(lnk)}'); $s.TargetPath='{str(target)}'; "
-          f"$s.WorkingDirectory='{str(COMPANY_DIR)}'; $s.WindowStyle=7; $s.Save()")
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True, text=True,
-                           timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        r = _ps(_lnk_script(_q(lnk), COMPANY_DIR / "autostart.cmd", 7))
     except Exception as e:
         return {"ok": False, "message": f"바로가기를 못 만들었어요: {type(e).__name__}"}
     if r.returncode or not lnk.exists():
@@ -285,6 +337,12 @@ def start(kind: str, restart=None) -> dict:
         return _job(kind, lambda say: _fix(say, restart))
     if kind == "diag":
         return _job(kind, _diag)
+    if kind == "shortcut":
+        def _sc(say):
+            r = desktop_shortcut()
+            say(("✅ " if r["ok"] else "⚠️ ") + r["message"])
+            return r["ok"]
+        return _job(kind, _sc)
     if kind == "sync":
         def _s(say):
             r = gs.sync_now(say, restart)

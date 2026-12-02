@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>1인 기업 AI</title>
+<title>자동매매 AI</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%237c5cff'/><stop offset='1' stop-color='%233182f6'/></linearGradient></defs><rect width='64' height='64' rx='15' fill='url(%23g)'/><polyline points='13,45 26,32 35,40 51,21' fill='none' stroke='white' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/><circle cx='51' cy='21' r='6' fill='white'/><circle cx='51' cy='21' r='2.6' fill='%23ffd666'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
@@ -1016,7 +1017,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
         <div class="card pc-card">
           <div class="pc-h"><span class="pc-ic">🩺</span><div><b>진단</b><div class="muted">파이썬·패키지·Claude·토스·텔레그램·자체 점검</div></div><span class="pc-pill" id="pc-dg-pill">…</span></div>
           <div class="pc-kv" id="pc-dg"></div>
-          <div class="row pc-acts"><button class="btn" data-pc="diag">진단 시작</button></div>
+          <div class="row pc-acts"><button class="btn" data-pc="diag">진단 시작</button><button class="btn" data-pc="shortcut">🖼️ 바탕화면 바로가기</button></div>
         </div>
       </div>
       <div class="card" id="pc-log-card" hidden><div class="pc-h"><b id="pc-log-title">진행 상황</b><span class="spacer"></span><span class="muted" id="pc-log-time"></span></div><pre class="pc-log" id="pc-log"></pre></div>
@@ -2443,7 +2444,7 @@ init();
 
 // ---------- 🖥️ 이 PC ----------
 let pcLast = "";
-const PC_NAMES = { git: "Git 설치", connect: "GitHub 연결", sync: "동기화", fix: "충돌 해결", diag: "진단" };
+const PC_NAMES = { git: "Git 설치", connect: "GitHub 연결", sync: "동기화", fix: "충돌 해결", diag: "진단", shortcut: "바탕화면 바로가기" };
 function pcPill(el, cls, text) { el.className = "pc-pill" + (cls ? " " + cls : ""); el.textContent = text; }
 async function renderPc() {
   let d; try { d = await api("/api/pc"); } catch { return; }
