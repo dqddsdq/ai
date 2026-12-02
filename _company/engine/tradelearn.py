@@ -820,6 +820,95 @@ def rebound_goal_check(market: str) -> str:
             + ("" if s["plain"]["n"] else " · 기존 진입 거래가 없어 비교 대상 없음") + ")")
 
 
+# ── 🧾 급등 유형(공시·뉴스 유무)별 다음날·3일 뒤 성적 (가상 2호만 · 기록·보고만, 규칙은 안 바꿈) ──
+FLOW_DISC, FLOW_NEWS, FLOW_SUPPLY, FLOW_UNK = "공시형", "뉴스형", "수급형(이유 불명)", "확인 못 함"
+FLOW_GOAL_N = 20
+
+
+def _flow_rows(d: dict, market: str) -> list[dict]:
+    return [t for t in d.get("trades") or [] if t.get("mode") == "paper" and _tm(t) == market and _ts(t) == "surge"
+            and (t.get("features") or {}).get("flow_type")]
+
+
+def flow_fill(market: str, max_syms: int = 40) -> int:
+    """일봉 종가로 진입가 대비 다음날·3일 뒤 수익률 채움 (가상 기록만 · 채운 건수)"""
+    from . import toss   # 시세 조회만
+    with _lock:
+        todo = [(t["id"], t["sym"], t["day"], float(t["entry_px"])) for t in _flow_rows(_load(), market)
+                if t.get("flow_d3") is None and t.get("entry_px")]
+    got: dict[str, dict] = {}
+    for sym in list(dict.fromkeys(x[1] for x in todo))[:max_syms]:
+        try:
+            cl, _, ds = toss.daily(sym, 15)
+        except Exception:
+            continue
+        for tid, s_, day, px in todo:
+            if s_ != sym:
+                continue
+            nxt = [cl[i] for i, dd in enumerate(ds) if str(dd)[:10] > day]
+            r = {}
+            if len(nxt) >= 1:
+                r["flow_d1"] = round((nxt[0] / px - 1) * 100, 2)
+            if len(nxt) >= 3:
+                r["flow_d3"] = round((nxt[2] / px - 1) * 100, 2)
+            if r:
+                got[tid] = r
+    if not got:
+        return 0
+    with _lock:
+        d = _load()
+        for t in d["trades"]:
+            if t.get("id") in got:
+                t.update(got[t["id"]])
+        _save(d)
+    return len(got)
+
+
+def _flow_agg(ts: list[dict]) -> dict:
+    d1 = [float(t["flow_d1"]) for t in ts if t.get("flow_d1") is not None]
+    d3 = [float(t["flow_d3"]) for t in ts if t.get("flow_d3") is not None]
+    return {"n1": len(d1), "d1": round(st.fmean(d1), 2) if d1 else None, "d1_up": round(sum(x > 0 for x in d1) / len(d1) * 100) if d1 else None,
+            "n3": len(d3), "d3": round(st.fmean(d3), 2) if d3 else None}
+
+
+def flow_stats(market: str) -> dict:
+    with _lock:
+        rows = [t for t in _flow_rows(_load(), market) if t.get("flow_d1") is not None]
+    by_type = {k: _flow_agg([t for t in rows if t["features"]["flow_type"] == k]) for k in (FLOW_SUPPLY, FLOW_NEWS, FLOW_DISC, FLOW_UNK)}
+    sup = [t for t in rows if t["features"]["flow_type"] == FLOW_SUPPLY]   # 수급형 안에서 폭발 뒤 고점 실패/갱신 비교
+    by_hi = {k: _flow_agg([t for t in sup if t["features"].get("spike_hi_fail") == k]) for k in ("실패", "갱신")}
+    return {"n": len(rows), "by_type": by_type, "supply_by_hi": by_hi}
+
+
+def flow_text(market: str) -> str:
+    s = flow_stats(market)
+    fmt = lambda x: (f"{x['n1']}건 다음날 {x['d1']:+.2f}%(오른 비율 {x['d1_up']}%)" + (f" · 3일 뒤 {x['d3']:+.2f}%({x['n3']}건)" if x["n3"] else "")
+                     if x["n1"] else "0건")
+    out = f"🧾 급등 유형별 성적(가상·진입가 대비 종가) {s['n']}건 — " + " / ".join(f"{k} {fmt(v)}" for k, v in s["by_type"].items() if v["n1"])
+    hi = s["supply_by_hi"]
+    if hi["실패"]["n1"] or hi["갱신"]["n1"]:
+        out += f" · 수급형 중 폭발 뒤 고점 실패 {fmt(hi['실패'])} / 갱신 {fmt(hi['갱신'])}"
+    return out
+
+
+def flow_goal_check(market: str) -> str:
+    """기록 20건·40건… 처음 도달하면 보고문 한 번 (규칙·비중은 안 바꿈)"""
+    n = flow_stats(market)["n"]
+    step = n // FLOW_GOAL_N * FLOW_GOAL_N
+    if step < FLOW_GOAL_N:
+        return ""
+    with _lock:
+        d = _load()
+        g = d.get("flow_goal")
+        if not isinstance(g, dict):
+            g = d["flow_goal"] = {}
+        if int(g.get(market) or 0) >= step:
+            return ""
+        g[market] = step
+        _save(d)
+    return flow_text(market) + " (기록 보고만 · 참고용)"
+
+
 def day_sums(mode: str, n: int = 5, market: str | None = None) -> list[float]:
     """최근 복기 n일의 하루 손익 합(%) — 오래된 것 → 최근"""
     with _lock:
