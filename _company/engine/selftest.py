@@ -1323,6 +1323,23 @@ def 이PC_관리_상태와_작업():
         assert not pcsetup.autostart(True)["ok"]
 
 
+@case
+def 내자산_토스_코인_합계_조회만():
+    from . import assets
+    h = {"items": [{"symbol": "AAPL", "name": "애플", "quantity": 2, "averagePurchasePrice": {"usd": 100}, "lastPrice": {"usd": 110}, "currency": "USD"},
+                   {"symbol": "005930", "name": "삼성전자", "quantity": "10", "averagePurchasePrice": 70000, "lastPrice": 63000,
+                    "profitLoss": {"amount": -70000, "rate": -0.1}}],
+         "dailyProfitLoss": {"amount": 1, "rate": 0.012}}
+    t = assets.parse_toss(h, {"KRW": 100000.0, "USD": 10.0}, 1000.0, {"005930"})
+    a, s = {r["sym"]: r for r in t["rows"]}["AAPL"], {r["sym"]: r for r in t["rows"]}["005930"]
+    assert a["value"] == 220000 and a["pl"] == 20000 and a["ret"] == 10.0 and not a["bot"], a
+    assert s["value"] == 630000 and s["ret"] == -10.0 and s["bot"], s
+    assert t["stock"] == 850000 and t["cash"] == 110000 and t["total"] == 960000, t
+    assert t["pl"] == 850000 - 900000 and t["day_rate"] == 1.2, t
+    src = Path(assets.__file__).read_text(encoding="utf-8")
+    assert not any(w in src for w in ("place_order", "cancel", "order(", "notify", "gitsync", "report")), "자산 화면은 조회만 · 밖으로 안 보냄"
+
+
 def run(verbose: bool = True) -> tuple[int, int, list[str]]:
     fails = []
     for fn in CASES:

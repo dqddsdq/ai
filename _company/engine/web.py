@@ -378,6 +378,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({**r, "v": int(time.time())})
             except Exception as e:
                 return self._json({"error": str(e)}, 400)
+        if path == "/api/assets":   # 💼 내 자산 (토스 보유·현금 + 코인원) — 이 PC 화면에만 · 조회만
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self._json({"remote": True})
+            from . import assets
+            qa = dict(parse_qsl(urlparse(self.path).query))
+            return self._json(assets.overview(force=qa.get("force") == "1"))
         if path == "/api/pc":   # 🖥️ 이 PC 관리 (GitHub·충돌·자동 실행·진단 상태)
             from . import pcsetup
             return self._json({**pcsetup.status(), "local": self.client_address[0] in ("127.0.0.1", "::1")})

@@ -604,6 +604,33 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
 .pc-acts { margin-top: auto; }
 .pc-note { background: var(--accent-soft); border-radius: 12px; padding: 10px 14px; font-size: 13.5px; margin-bottom: 14px; }
 .pc-log { background: var(--code-bg); border-radius: 12px; padding: 12px 14px; font: 12.5px/1.65 ui-monospace, Consolas, monospace; white-space: pre-wrap; max-height: 420px; overflow: auto; margin: 10px 0 0; }
+
+/* 💼 내 자산 */
+.as-top { display: flex; align-items: center; gap: 8px; }
+.as-top .page-head { margin-bottom: 6px; }
+.as-hero { padding: 24px 26px; }
+.as-total { font-size: 36px; font-weight: 800; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.as-sub { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.as-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--code-bg); margin: 18px 0 10px; gap: 2px; }
+.as-bar i { display: block; height: 100%; }
+.as-legend { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 13px; }
+.as-legend span { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }
+.as-legend i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+.as-legend b { font-weight: 700; }
+.as-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.as-h b { font-size: 15.5px; font-weight: 700; }
+.as-h .muted { font-size: 13px; font-variant-numeric: tabular-nums; }
+.as-table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.as-table th { text-align: right; font-weight: 600; font-size: 12px; color: var(--faint); padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.as-table th:first-child, .as-table td:first-child { text-align: left; }
+.as-table td { text-align: right; padding: 10px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.as-table tr:last-child td { border-bottom: 0; }
+.as-name b { font-weight: 650; } .as-name span:not(.as-bot) { display: block; font-size: 11.5px; color: var(--faint); }
+.as-bot { font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; }
+.as-cash td { color: var(--muted); }
+.as-wrap { overflow-x: auto; margin: 0 -4px; }
+.as-hidden .as-amt { filter: blur(7px); user-select: none; }
+@media (max-width: 560px) { .as-total { font-size: 28px; } .as-col-avg, .as-col-qty, .as-col-last { display: none; } .as-table td, .as-table th { padding-left: 6px; padding-right: 6px; } .as-hero { padding: 20px; } }
 </style>
 </head>
 <body>
@@ -611,6 +638,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
   <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16l5-5 4 4 7-8"/><path d="M15 7h5v5"/></svg></span><span id="company">자동매매 AI</span></div>
   <button class="side-btn primary" id="new-chat"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>새 대화</button>
   <button class="side-btn nav" data-view="chat"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>채팅</button>
+  <button class="side-btn nav" data-view="assets"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/><path d="M7 6V4.5A1.5 1.5 0 0 1 8.5 3h7A1.5 1.5 0 0 1 17 4.5V6"/></svg></span>내 자산</button>
   <button class="side-btn nav" data-view="tools"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg></span>도구 <span class="tb wait" id="tools-badge" hidden></span></button>
   <button class="side-btn nav" data-view="charts"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></span>차트</button>
   <button class="side-btn nav" data-view="trade"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 16h5"/></svg></span>자동매매 <span class="tb" id="trade-badge" hidden></span></button>
@@ -943,6 +971,26 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
     </div></div>
   </section>
 
+  <!-- 💼 내 자산 -->
+  <section class="view" id="view-assets">
+    <div class="scroll"><div class="column">
+      <div class="as-top"><div class="page-head">내 자산</div><span class="spacer"></span>
+        <button class="btn" id="as-hide">👁 금액 가리기</button><button class="btn" id="as-refresh">새로고침</button></div>
+      <p class="page-sub">토스 보유 주식·현금 + 코인원 잔고를 합친 총자산이에요. <b>보기만</b> 해요 (주문 없음) · 이 PC 화면에만 보이고 GitHub·로그엔 안 남아요 · 15초마다 갱신</p>
+      <div id="as-remote" class="pc-note" hidden>📱 자산 금액은 이 PC 에서 연 화면에서만 보여요.</div>
+      <div class="card as-hero">
+        <div class="muted">총자산</div>
+        <div class="as-total" id="as-total">—</div>
+        <div class="as-sub" id="as-sub"></div>
+        <div class="as-bar" id="as-bar"></div>
+        <div class="as-legend" id="as-legend"></div>
+      </div>
+      <div class="card"><div class="as-h"><b>📈 토스증권</b><span class="muted" id="as-toss-sum"></span></div><div id="as-toss"></div></div>
+      <div class="card"><div class="as-h"><b>🪙 코인원</b><span class="muted" id="as-coin-sum"></span></div><div id="as-coin"></div></div>
+      <p class="muted" style="font-size:12px">🤖 = 자동매매가 산 것 · 나머지는 사장님이 직접 산 것 (자동매매는 안 건드려요) · 달러는 자동매매 환율로 원화 환산 · <span id="as-time"></span></p>
+    </div></div>
+  </section>
+
   <!-- 🖥️ 이 PC 관리 -->
   <section class="view" id="view-pc">
     <div class="scroll"><div class="column">
@@ -1101,6 +1149,8 @@ function show(view) {
   if (view === "improve") renderImprovePage();
   clearInterval(pcTimer);
   if (view === "pc") { renderPc(); pcTimer = setInterval(renderPc, 2000); }
+  clearInterval(asTimer);
+  if (view === "assets") { renderAssets(); asTimer = setInterval(renderAssets, 15000); }
   clearInterval(tradeTimer);
   clearInterval(coinTimer);
   clearInterval(cv.timer);
@@ -1778,7 +1828,7 @@ async function renderToolsPage() {
 const TRADE_NUM = ["pick_count", "shadow_count", "arena_replay_per_day", "arena_size", "arena_ai_per_day", "arena_min_trades", "arena_live_n", "arena_live_pct", "arena_ctrl_margin", "arena_half_life_days", "arena_voice_every", "arena_voice_per_day","monthly_target_pct", "max_daily_loss_pct", "stop_loss_pct", "trail_pct", "trail_wide_after_pct", "trail_wide_pct", "partial_tp_pct", "partial_tp_ratio", "take_profit_pct", "surge_min_change_pct",
   "surge_max_change_pct", "surge_volume_ratio", "pre_volume_ratio", "min_trading_value_krw", "max_orders_per_day", "interval_min", "exit_check_sec", "loss_streak_pause", "pause_min", "swing_stop_pct", "swing_trail_pct", "swing_max_days", "ai_max_per_hour", "ai_hold_check_min", "promote_min_trades", "promote_margin_pct", "promote_window_days", "min_size_ratio", "min_win_prob", "stop_min", "stop_max", "limit_min_mult", "limit_max_mult", "loss_pct_min", "loss_pct_max", "mode_down_days", "mode_down_month_pct", "mode_up_trades", "max_position_krw", "max_order_krw", "max_total_krw", "max_daily_loss_krw", "paper_cash_krw", "fee_us_pct", "fee_kr_pct", "tax_kr_pct", "focus_max_pct", "focus_min_samples", "focus_min_ev_pct", "ai_tp_guard_peak", "ai_tp_guard_floor", "lane_share_surge", "lane_share_min", "lane_share_max", "lane_live_days", "lane_live_trades", "regime_half_pct", "regime_stop_pct", "max_per_sector", "live_quality_change", "live_quality_ratio", "live_proof_n", "time_stop_min", "time_stop_up_pct", "stop_slip_pct", "surge_min_change_regular", "surge_buy_cutoff_min"];
 const TRADE_SEL = ["strategy", "budget_mode", "ai_take_profit", "lane_swing_mode", "lane_surge_mode"], TRADE_CHK = ["live_quality", "swing_live", "live_needs_proof", "weekend_study", "regime_on", "tod_filter", "backup_on", "weekly_report", "tomorrow_plan", "improve_effect_check", "lane_auto_share", "lane_auto_live", "lane_cross_review", "ai_decide", "claude_trading", "swing_auto_off", "arena_replay", "arena_replay_market", "shadow_on", "arena_on", "arena_voice", "notes_council", "daily_digest", "arena_promote", "arena_live", "auto_promote", "backtest_on", "auto_pick", "us_premarket", "stop_at_target", "prob_sizing", "ai_chart_check", "ai_check", "auto_tune", "auto_rules", "auto_stop", "auto_limits", "auto_loss", "auto_mode"];
-let tradeTimer = null, coinTimer = null, pcTimer = null;
+let tradeTimer = null, coinTimer = null, pcTimer = null, asTimer = null;
 // 🪙 코인 화면
 async function renderCoin(fillForm = true) {
   let d;
@@ -2450,6 +2500,47 @@ document.querySelectorAll("#pc-as-seg button").forEach(b => b.onclick = async ()
   renderPc();
 });
 setTimeout(() => api("/api/pc").then(d => { const w = !d.connected || d.conflict; const b = $("#pc-badge"); b.hidden = !w; b.textContent = w ? "!" : ""; }).catch(() => {}), 1500);
+
+// ---------- 💼 내 자산 ----------
+const won = v => v == null ? "—" : Math.round(v).toLocaleString("ko-KR") + "원";
+const sgn = v => v == null ? "" : (v > 0 ? "+" : "") + v.toFixed(2) + "%";
+const updn = v => v == null ? "" : v > 0 ? "up" : v < 0 ? "down" : "";
+const fmtQ = q => (+q).toLocaleString("ko-KR", { maximumFractionDigits: q >= 100 ? 0 : 6 });
+const fmtP = (p, cur) => cur === "USD" ? "$" + (+p).toLocaleString("en-US", { maximumFractionDigits: 2 }) : Math.round(p).toLocaleString("ko-KR");
+function applyAsHide() { let h = false; try { h = localStorage.getItem("as-hide") === "1"; } catch {} $("#view-assets").classList.toggle("as-hidden", h); $("#as-hide").textContent = h ? "👁 금액 보기" : "👁 금액 가리기"; }
+$("#as-hide").onclick = () => { try { localStorage.setItem("as-hide", localStorage.getItem("as-hide") === "1" ? "0" : "1"); } catch {} applyAsHide(); };
+$("#as-refresh").onclick = () => renderAssets(true);
+async function renderAssets(force) {
+  applyAsHide();
+  let d; try { d = await api("/api/assets" + (force === true ? "?force=1" : "")); } catch { return; }
+  $("#as-remote").hidden = !d.remote;
+  if (d.remote) return;
+  const T = d.toss || {}, C = d.coin || {}, P = d.parts || {};
+  $("#as-total").innerHTML = `<span class="as-amt">${won(d.total)}</span>`;
+  $("#as-sub").innerHTML = T.ok && T.pl != null ? `주식 평가손익 <span class="as-amt ${updn(T.pl)}">${T.pl > 0 ? "+" : ""}${won(T.pl)}</span> <span class="${updn(T.pl_rate)}">${sgn(T.pl_rate)}</span>` + (T.day_rate != null ? ` · 오늘 <span class="${updn(T.day_rate)}">${sgn(T.day_rate)}</span>` : "") : "";
+  const parts = [["주식", P.stock, "var(--accent)"], ["토스 현금", P.cash, "#8b9cf7"], ["코인원", P.coin, "#f5a524"]].filter(x => x[1] > 0);
+  const sum = parts.reduce((a, x) => a + x[1], 0) || 1;
+  $("#as-bar").innerHTML = parts.map(x => `<i style="width:${x[1] / sum * 100}%;background:${x[2]}"></i>`).join("");
+  $("#as-legend").innerHTML = parts.map(x => `<span><i style="background:${x[2]}"></i>${x[0]} <b class="as-amt">${won(x[1])}</b> <span class="muted">${(x[1] / sum * 100).toFixed(0)}%</span></span>`).join("") || '<span class="muted">아직 조회된 자산이 없어요</span>';
+  if (!T.ok) { $("#as-toss").innerHTML = `<div class="muted">${esc(T.msg || "조회 중")}</div>`; $("#as-toss-sum").textContent = ""; }
+  else {
+    $("#as-toss-sum").innerHTML = `주식 <span class="as-amt">${won(T.stock)}</span> · 현금 <span class="as-amt">${won(T.cash)}</span> · 환율 ${T.fx}`;
+    const rows = (T.rows || []).map(r => `<tr><td class="as-name"><b>${esc(r.name)}</b>${r.bot ? '<span class="as-bot">🤖 봇</span>' : ""}<span>${esc(r.sym)}</span></td>
+      <td class="as-col-qty as-amt">${fmtQ(r.qty)}주</td><td class="as-col-avg">${fmtP(r.avg, r.cur)}</td><td class="as-col-last">${fmtP(r.last, r.cur)}</td>
+      <td class="as-amt">${won(r.value)}</td><td class="${updn(r.ret)}"><span class="as-amt">${r.pl > 0 ? "+" : ""}${won(r.pl)}</span><br>${sgn(r.ret)}</td></tr>`).join("");
+    const cash = `<tr class="as-cash"><td>💵 원화 현금</td><td class="as-col-qty"></td><td class="as-col-avg"></td><td class="as-col-last"></td><td class="as-amt">${won(T.cash_krw)}</td><td></td></tr>` +
+      (T.cash_usd != null ? `<tr class="as-cash"><td>💵 달러 현금</td><td class="as-col-qty as-amt">$${(+T.cash_usd).toLocaleString("en-US", { maximumFractionDigits: 2 })}</td><td class="as-col-avg"></td><td class="as-col-last"></td><td class="as-amt">${won(T.cash_usd * T.fx)}</td><td></td></tr>` : "");
+    $("#as-toss").innerHTML = `<div class="as-wrap"><table class="as-table"><tr><th>종목</th><th class="as-col-qty">수량</th><th class="as-col-avg">평단</th><th class="as-col-last">현재가</th><th>평가금액</th><th>손익</th></tr>${rows || '<tr><td colspan="6" class="muted">보유 주식 없음</td></tr>'}${cash}</table></div>`;
+  }
+  if (!C.ok) { $("#as-coin").innerHTML = `<div class="muted">${esc(C.msg || "조회 중")}</div>`; $("#as-coin-sum").textContent = ""; }
+  else {
+    $("#as-coin-sum").innerHTML = `합계 <span class="as-amt">${won(C.total)}</span>`;
+    const rows = (C.rows || []).filter(r => r.value >= 1 || r.currency === "KRW").map(r => `<tr><td class="as-name"><b>${r.currency === "KRW" ? "💵 원화" : esc(r.currency)}</b>${r.bot ? '<span class="as-bot">🤖 봇</span>' : ""}${r.locked ? '<span>주문에 묶인 것 포함</span>' : ""}</td>
+      <td class="as-col-qty as-amt">${r.currency === "KRW" ? "" : fmtQ(r.qty)}</td><td class="as-amt">${won(r.value)}</td><td class="${updn(r.ret)}">${sgn(r.ret)}</td></tr>`).join("");
+    $("#as-coin").innerHTML = `<div class="as-wrap"><table class="as-table"><tr><th>자산</th><th class="as-col-qty">수량</th><th>평가금액</th><th>평단 대비</th></tr>${rows || '<tr><td colspan="4" class="muted">잔고 없음</td></tr>'}</table></div>`;
+  }
+  $("#as-time").textContent = "조회 " + (d.t || "");
+}
 </script>
 </body>
 </html>
