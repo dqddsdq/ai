@@ -953,7 +953,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
         <div class="card pc-card">
           <div class="pc-h"><span class="pc-ic">🔗</span><div><b>GitHub 연결·동기화</b><div class="muted">코드만 오가요 · 1시간마다 자동</div></div><span class="pc-pill" id="pc-git-pill">…</span></div>
           <div class="pc-kv" id="pc-git"></div>
-          <div class="row pc-acts"><button class="btn primary" data-pc="sync">🔄 지금 동기화</button><button class="btn" data-pc="connect">GitHub 연결</button><button class="btn primary" data-pc="git" id="pc-git-install" hidden>📦 Git 설치</button></div>
+          <div class="row pc-acts"><button class="btn primary" data-pc="sync">🔄 지금 동기화</button><button class="btn" data-pc="connect">GitHub 연결</button></div>
         </div>
         <div class="card pc-card">
           <div class="pc-h"><span class="pc-ic">🧩</span><div><b>충돌 해결</b><div class="muted">동기화가 계속 실패할 때 한 번</div></div><span class="pc-pill" id="pc-cf-pill">…</span></div>
@@ -2393,7 +2393,7 @@ init();
 
 // ---------- 🖥️ 이 PC ----------
 let pcLast = "";
-const PC_NAMES = { git: "Git 설치", connect: "GitHub 연결", sync: "동기화", fix: "충돌 해결", diag: "진단" };
+const PC_NAMES = { connect: "GitHub 연결", sync: "동기화", fix: "충돌 해결", diag: "진단" };
 function pcPill(el, cls, text) { el.className = "pc-pill" + (cls ? " " + cls : ""); el.textContent = text; }
 async function renderPc() {
   let d; try { d = await api("/api/pc"); } catch { return; }
@@ -2401,10 +2401,7 @@ async function renderPc() {
   $("#pc-local-note").hidden = !!d.local;
   document.querySelectorAll("#view-pc [data-pc], #pc-as-seg button").forEach(b => b.disabled = !d.local || Object.values(J).some(j => j.running));
   // GitHub
-  $("#pc-git-install").hidden = !!d.git;
-  document.querySelector('#view-pc [data-pc="sync"]').hidden = !d.git;
-  document.querySelector('#view-pc [data-pc="connect"]').hidden = !d.git;
-  if (!d.git) { pcPill($("#pc-git-pill"), run("git") ? "run" : "bad", run("git") ? "설치 중" : "Git 없음"); $("#pc-git").innerHTML = "Git 을 못 찾았어요 (흔한 설치 위치까지 찾아봤어요). <b>📦 Git 설치</b>를 누르면 윈도우 기본 설치 도구로 설치해요 — 무료, 가입 없음."; }
+  if (!d.git) { pcPill($("#pc-git-pill"), "bad", "Git 없음"); $("#pc-git").innerHTML = "Git 이 설치돼 있지 않아요. PowerShell 에서 <code>winget install --id Git.Git -e</code> 실행 후 앱을 다시 켜 주세요."; }
   else if (!d.connected) { pcPill($("#pc-git-pill"), "bad", "연결 안 됨"); $("#pc-git").innerHTML = "아래 <b>GitHub 연결</b>을 한 번 눌러 주세요 (처음엔 GitHub 로그인 창이 떠요)."; }
   else {
     const s = d.sync || {};
