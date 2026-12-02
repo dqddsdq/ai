@@ -1879,6 +1879,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 _save(s_p)
         held_syms = list(pos)
         quotes = toss.prices(held_syms) if held_syms else {}
+        t_quote = time.time()   # ⏱️ 보유 시세 받은 시각 (판단 직전에 오래됐으면 다시 받음)
         _val = lambda k, v: v["qty"] * quotes.get(k, {}).get("price", v["avg"]) * fx   # noqa: E731
         invested = sum(_val(k, v) for k, v in pos_live.items()) if live else sum(_val(k, v) for k, v in pos.items())   # 실전 장부 보유 가치
         invested_paper = sum(_val(k, v) for k, v in pos_paper.items())
@@ -1970,6 +1971,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
     first = -330 if _ext(market, c) else 0
     strat = c["strategy"]
     cands: dict[str, dict] = {}   # 종목 → {style, features, reason, score}
+    nested_exit = False   # ⏱️ 후보 찾는 사이 손절 확인이 돌았는지 (돌았으면 판단 전에 보유를 다시 맞춤)
     if exits_only:
         pass
     elif not c["auto_pick"]:
@@ -1988,9 +1990,12 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 # 🔎 실전 자리가 다 차도 찾기는 계속 (그림자·AI 리그는 따로 사고팔며 배움 · 보유 종목도 후보로 넘겨 '이익 보고 판 뒤 다시 사기' 를 시험)
                 # 실전 엔진은 '이미 N종목 보유' 관문과 보유 종목은 매도 신호만 보는 규칙으로 그대로 안 넘침
                 scan_cfg = {**c, "max_order_krw": caps["order"], "usd_krw": fx, "pick_count": int(c["pick_count"]) + len(pos)}
-                r = picker.surge_scan(scan_cfg, log=_log_fn, exclude=set(c["exclude"]))
-                # 초반 돌파 감지 추가
-                br = picker.early_breakout_scan(scan_cfg, log=_log_fn, exclude=set(c["exclude"]))
+                # 급등 + 초반 돌파 감지 (옆 스레드 · 기다리는 동안 손절 확인 계속)
+                t_scan = time.time()
+                (r, br), n_ = _guarded(market, lambda: (picker.surge_scan(scan_cfg, log=_log_fn, exclude=set(c["exclude"])),
+                                                        picker.early_breakout_scan(scan_cfg, log=_log_fn, exclude=set(c["exclude"]))))
+                nested_exit = nested_exit or n_
+                _lap[market]["scan"] = round(time.time() - t_scan, 1)
                 with _lock:
                     s2 = state(); s2["picks"] = r; s2["breakout"] = br; _save(s2)
                 # 기존 급등주 후보
@@ -2064,7 +2069,8 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
     if c["shadow_on"] and not dry and not exits_only and not halted and c["auto_pick"] and strat in ("surge", "auto") \
             and picker.base_ready(market) and minutes is not None and first + 5 <= minutes <= 360:
         try:
-            hot = shadow.hot_cands(c, market, fx, log=_log_fn)
+            hot, n_ = _guarded(market, lambda: shadow.hot_cands(c, market, fx, log=_log_fn))
+            nested_exit = nested_exit or n_
         except Exception as e:
             results.append(f"🧪 급등 검증 후보 찾기 오류: {type(e).__name__}: {e}")
 
@@ -2108,6 +2114,39 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
         except Exception as e:
             results.append(f"📚 스윙 진입 조건 보충 실패: {type(e).__name__}: {e}")
     stop_why = tl.guard(wday, bool(minutes is not None and minutes < 0))
+
+    if nested_exit:   # ⏱️ 후보 찾는 사이 손절 확인이 팔았을 수 있음 → 보유를 다시 맞춤 (두 번 팔기·바로 다시 사기 방지)
+        try:
+            with _lock:
+                s_r = state()
+            raw2 = {}
+            if live:
+                raw2 = {it["symbol"]: float(it.get("quantity") or 0) for it in toss.holdings().get("items") or []}
+                pending = pending | {o.get("symbol") for o in toss.open_orders()}
+            gone = []
+            for k in list(pos):
+                if k in live_syms:
+                    nq = raw2.get(k, 0.0)
+                    if c["auto_pick"]:
+                        nq = min(nq, float((s_r["bot_pos"].get(k) or {}).get("qty") or 0))
+                else:
+                    nq = float((s_r["paper"]["positions"].get(k) or {}).get("qty") or 0)
+                if nq <= 0:
+                    gone.append(k)
+                elif nq < pos[k]["qty"]:
+                    pos[k]["qty"] = nq
+            symbols = [x for x in symbols if x not in gone]   # 이번 바퀴엔 팔지도 사지도 않음
+        except Exception as e:   # 다시 못 맞추면 보유 종목은 이번 바퀴 건너뜀 (방금 손절 확인이 봤음)
+            symbols = [x for x in symbols if x not in pos]
+            results.append(f"⏱️ 보유 다시 맞추기 실패 — 이번 바퀴 보유 종목 판단은 건너뜀: {type(e).__name__}")
+    if not exits_only and time.time() - t_quote > 3:   # ⏱️ 후보 찾느라 보유 시세가 오래됐으면 판단 직전에 다시 받음
+        hs = [k for k in held_syms if k in symbols]
+        if hs:
+            try:
+                quotes.update(toss.prices(hs))
+            except toss.TossError as e:
+                results.append(f"⏱️ 보유 시세 다시 받기 실패: {e}")
+    t_loop = time.time()
 
     for sym in symbols:
         tp_by_rule = None   # test 모드: 익절 규칙이 실제로 팔면 'AI 였으면?' 비교 시작
@@ -2683,6 +2722,8 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                     _ghost_open(sym, tp_by_rule[0], tp_by_rule[1], price, tp_by_rule[2], tp_by_rule[3])
             except Exception as e:
                 results.append(f"{sym}: 매도 후 기록 오류 — {type(e).__name__}: {e}")
+    if not exits_only:   # ⏱️ 매매 판단 시간 · 종목 수 (지연 원인 보기용)
+        _lap[market].update(loop=round(time.time() - t_loop, 1), held=len(held_syms), cands=len(cands))
     if not exits_only:   # 🧯 손절 뒤 가격 추적 (기록만)
         try:
             results += _stop_track(quotes, minutes)
@@ -3335,26 +3376,20 @@ def start(log_fn=print) -> None:
             return
         # 들고 있는 종목은 자주(기본 10초) 매도 조건만 확인
         gap = c["interval_min"] * 60
-        exit_sec = c["exit_check_sec"]
-        try:   # 📉 지수 급락일엔 손절 확인을 5초마다 (루프 최소 간격)
-            if extras.crash_day(m, c):
-                exit_sec = min(exit_sec, 5)
-        except Exception:
-            pass
-        if not (time.time() - timers["last"] >= gap - 5 or time.time() - timers["exit"] < exit_sec):
-            with _lock:
-                s0 = state()
-            if s0["bot_pos"] if c["mode"] == "live" else s0["paper"]["positions"]:
-                timers["exit"] = time.time()
-                r = run_once(exits_only=True)
-                for line in r.get("results", []):
-                    if "✅" in line or "📝" in line or "거절" in line or "정지" in line:
-                        _log_fn(("🇺🇸 " if m == "US" else "🇰🇷 ") + line)
+        exit_sec = _exit_every(m, c)   # 📉 지수 급락일엔 5초
+        if not (time.time() - timers["last"] >= gap - 5 or time.time() - _exit_at[m] < exit_sec):
+            if _has_pos(c):
+                _exit_pass(m)   # 직전 확인과의 간격도 측정 (늦으면 로그)
         if time.time() - timers["last"] < gap and not _ai_wake[m].is_set():
             return
         _ai_wake[m].clear()
         timers["last"] = time.time()
-        r = run_once()
+        _lap[m]["nested"] = 0
+        t_full = time.time()
+        r = run_once()   # 후보 찾기 동안에도 손절 확인은 _guarded 가 계속
+        _lap[m]["full"] = round(time.time() - t_full, 1)
+        if _lap[m]["full"] > max(3 * exit_sec, 20) and _has_pos(c):
+            _lap_log(m, f"전체 매매 바퀴가 {_lap[m]['full']:.0f}초 걸림")
         for line in r.get("results", []):
             if "✅" in line or "📝" in line or "거절" in line or "정지" in line:
                 _log_fn(("🇺🇸 " if m == "US" else "🇰🇷 ") + line)
@@ -4089,6 +4124,100 @@ def _ai_decide_buy(sym: str, cd: dict, price: float, c: dict):
 _ai_jobs: dict[tuple, dict] = {}
 _ai_wake = {"US": threading.Event(), "KR": threading.Event()}
 _kick = threading.Event()   # ⚡ 아무 시장이나 깨우면 루프가 5초를 다 안 기다리고 바로 돎
+
+
+# ⏱️ 손절 확인 간격 지키기 · 지연 측정 (메모리만)
+_exit_at = {"US": 0.0, "KR": 0.0}       # 시장별 마지막 손절 확인 시각
+_lap: dict = {"US": {}, "KR": {}}       # 최근 바퀴 시간 (지연 원인 보기용)
+_lap_warn = {"US": 0.0, "KR": 0.0}      # 지연 경고 마지막 시각 (3분에 한 번만)
+
+
+def _exit_every(m: str, c: dict) -> float:
+    """손절 확인 간격(초) · 지수 급락일엔 5초"""
+    sec = float(c["exit_check_sec"])
+    try:
+        if extras.crash_day(m, c):
+            sec = min(sec, 5)
+    except Exception:
+        pass
+    return sec
+
+
+def _has_pos(c: dict) -> bool:
+    with _lock:
+        s0 = state()
+    return bool(s0["bot_pos"] if c["mode"] == "live" else s0["paper"]["positions"])
+
+
+def _lap_log(m: str, why: str) -> None:
+    """지연이 크면 원인 숫자와 함께 로그 (시장별 3분에 한 번)"""
+    now = time.time()
+    if now - _lap_warn.get(m, 0.0) < 180:
+        return
+    _lap_warn[m] = now
+    lp = _lap.get(m) or {}
+    _log_fn(("🇺🇸 " if m == "US" else "🇰🇷 ") + f"⏱️ {why} — 직전 전체 바퀴 {lp.get('full', '?')}초"
+            f"(후보 찾기 {lp.get('scan', '?')}초 · 매매 판단 {lp.get('loop', '?')}초) · 보유 {lp.get('held', '?')}종목 · "
+            f"후보 {lp.get('cands', '?')}종목 · 손절 확인 1번 {lp.get('exit_sec', '?')}초 · 후보 찾는 중 손절 확인 {lp.get('nested', 0)}번")
+
+
+def _exit_pass(m: str) -> None:
+    """보유 종목 매도 조건만 한 번 확인 + 직전 확인과의 간격 측정 (in_market(m) 안에서 부름)"""
+    t0 = time.time()
+    prev = _exit_at.get(m) or 0.0
+    _exit_at[m] = t0
+    r = run_once(exits_only=True)
+    for line in r.get("results", []):
+        if "✅" in line or "📝" in line or "거절" in line or "정지" in line:
+            _log_fn(("🇺🇸 " if m == "US" else "🇰🇷 ") + line)
+    lp = _lap[m]
+    lp["exit_sec"] = round(time.time() - t0, 1)
+    if prev and t0 - prev < 600:   # 10분 넘게 비었으면(장 시작·보유 없던 때) 지연으로 안 셈
+        lp["gap"] = round(t0 - prev, 1)
+        lim = max(3 * _exit_every(m, config()), 15)
+        if lp["gap"] > lim:
+            _lap_log(m, f"손절 확인 지연 {lp['gap']:.0f}초 (설정 {_exit_every(m, config()):g}초)")
+
+
+def _guarded(market: str, fn):
+    """⏱️ 오래 걸리는 후보 찾기는 옆 스레드에서 → 기다리는 동안에도 보유 종목 손절 확인은 간격대로 계속.
+    자동매매 루프 스레드에서만 (화면 '한 번 돌려보기'와 겹쳐 두 번 팔지 않게). 돌려줌: (결과, 이 시장 손절 확인을 했는지)"""
+    if threading.current_thread() is not _thread:
+        return fn(), False
+    box: dict = {}
+
+    def job():
+        with in_market(market):
+            try:
+                box["r"] = fn()
+            except BaseException as e:   # 원래처럼 부른 쪽에서 오류 처리
+                box["e"] = e
+
+    th = threading.Thread(target=job, daemon=True, name=f"scan-{market}")
+    th.start()
+    nested = False
+    while th.is_alive():
+        th.join(1.0)
+        if not th.is_alive():
+            break
+        for mm in markets():   # 다른 시장도 장중이면 같이 (루프가 한 줄이라 그쪽도 막혀 있음)
+            with in_market(mm):
+                try:
+                    c = config()
+                    if c["mode"] == "off" or time.time() - (_exit_at.get(mm) or 0.0) < _exit_every(mm, c):
+                        continue
+                    if mm != market and (minutes_now(mm, c) is None or (state().get("preflight") or {}).get("closed")):
+                        continue   # 다른 시장은 장중일 때만 (휴장일 제외)
+                    if _has_pos(c):
+                        _exit_pass(mm)
+                        if mm == market:
+                            nested = True
+                            _lap[mm]["nested"] = _lap[mm].get("nested", 0) + 1
+                except Exception as e:
+                    _log_fn(f"🤖 [오류] 후보 찾는 중 손절 확인: {type(e).__name__}: {e}")
+    if "e" in box:
+        raise box["e"]
+    return box.get("r"), nested
 
 
 def kick(m: str) -> None:
