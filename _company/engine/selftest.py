@@ -1339,6 +1339,37 @@ def 이PC_관리_상태와_작업():
 
 
 @case
+def 손절_1초_감시는_조회만_선에_닿으면_바로_깨움():
+    import threading as _th
+    import types
+    from . import stopguard as sg
+    from . import toss
+    assert sg.near(-2.1, 4) and not sg.near(-1.9, 4)
+    assert sg.trigger(-3.95, 4, False) and not sg.trigger(-3.0, 4, False) and sg.trigger(-2.5, 4, True)
+    st = {"bot_pos": {"005930": {"qty": 5, "avg": 100.0}}, "paper": {"positions": {"000660": {"qty": 3, "avg": 100.0}, "111111": {"qty": 1, "avg": 100.0}}},
+          "style": {"111111": "swing"}}
+    fake = types.SimpleNamespace(state=lambda: st, _mkt=lambda k: "KR", _exit_at={"KR": 99.0}, _kick=_th.Event())
+    px = {"005930": 96.0, "000660": 99.0}
+    orig = toss.prices
+    asked = []
+    toss.prices = lambda syms: (asked.append(sorted(syms)), {k: {"price": px[k]} for k in syms if k in px})[1]
+    try:
+        c = {"stop_loss_pct": 4.0, "early_stop": "off"}
+        prev = sg._step(fake, "KR", c, {})
+        assert asked[-1] == ["000660", "005930"], "처음엔 급등 보유 전부 (스윙 제외)"
+        assert fake._kick.is_set() and fake._exit_at["KR"] == 0.0, "손절선(-4%) 닿은 005930 → 바로 깨움"
+        fake._kick.clear(); fake._exit_at["KR"] = 99.0
+        sg._step(fake, "KR", c, prev)
+        assert asked[-1] == ["005930"], "다음부턴 손절선 가까운 종목만 조회"
+        assert not fake._kick.is_set(), "같은 종목은 3초에 한 번만"
+    finally:
+        toss.prices = orig
+        sg._last.clear()
+    src = Path(sg.__file__).read_text(encoding="utf-8")
+    assert not any(w in src for w in ("place_limit_order", "cancel_order", "_execute", "_post(")), "손절 감시는 조회만"
+
+
+@case
 def 내자산_토스_코인_합계_조회만():
     from . import assets
     h = {"items": [{"symbol": "AAPL", "name": "애플", "quantity": 2, "averagePurchasePrice": {"usd": 100}, "lastPrice": {"usd": 110}, "currency": "USD"},

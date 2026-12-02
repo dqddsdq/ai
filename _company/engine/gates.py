@@ -206,4 +206,12 @@ def text(c: dict) -> str:
     return (f"🚧 조기 손절: 모드 {mode} · {'켜짐' if on else '기록만'}"
             + (f" · 시험 {s['n']}건 · 일찍 나왔다면 평균 {s['avg']:+.2f}%p · {s['win']:.0%} 나음" if s["n"] else " · 아직 시험 기록 없음")
             + (f" (자동 켜짐 조건: {AUTO_N}건↑ · +{AUTO_GAIN}%p↑ · {AUTO_WIN:.0%}↑)" if mode == "auto" and not on else "")
-            + f" · 실적 일정(미장) {'✅' if earnings_enabled() else '❌ Finnhub 키 없음'}")
+            + f" · 실적 일정(미장) {'✅' if earnings_enabled() else '❌ Finnhub 키 없음'}"
+            + _guard_text(c))
+
+
+def _guard_text(c: dict) -> str:
+    if not c.get("stop_guard", True):
+        return " · 🛑 손절 1초 감시 꺼짐"
+    from . import stopguard
+    return f" · 🛑 손절 1초 감시 켜짐 (지금 {stopguard.STATS['watching']}종목 · 앱 켜진 뒤 바로 깨움 {stopguard.STATS['pokes']}번)"
