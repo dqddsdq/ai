@@ -490,7 +490,15 @@ def _save_config(new: dict, _by_auto: bool = False, _revert: bool = False) -> di
             extras.rule_record(before_, c, revert=_revert)
         except Exception:
             pass
-    event("설정", f"모드 {c['mode']} · {'+'.join({'US': '미장', 'KR': '국장'}[m] for m in c['markets'])} · {STRAT_NAME[c['strategy']]} · "
+    changed = {k for k in set(c) | set(before_) if k != "market" and c.get(k) != before_.get(k)}
+    if changed and all(k.startswith("coin_") for k in changed):   # 🪙 코인 설정만 바뀜 → 주식 요약 대신 코인 요약
+        event("설정", f"🪙 코인 설정 바뀜 · 가상 {'켜짐' if c.get('coin_on') else '꺼짐'} · 실전 {'켜짐' if c.get('coin_live') else '꺼짐'}"
+                    f" · 실전 예산 {format(int(c.get('coin_live_budget_krw') or 0), ',')}원 · 따라 할 전략 {c.get('coin_live_strat', 'auto')}"
+                    " (주식 설정은 그대로)")
+        return {"ok": True, "config": c}
+    if not changed:
+        return {"ok": True, "config": c}
+    event("설정", f"주식 모드 {c['mode']} · {'+'.join({'US': '미장', 'KR': '국장'}[m] for m in c['markets'])} · {STRAT_NAME[c['strategy']]} · "
                 f"{'현금 전부' if c['budget_mode'] == 'all_cash' else '한도 ' + format(c['max_total_krw'], ',') + '원'}"
                 + ("" if c["auto_pick"] else f" · 종목 {', '.join(c['symbols']) or '없음'}"))
     return {"ok": True, "config": c}
