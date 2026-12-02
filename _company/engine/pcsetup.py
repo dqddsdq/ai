@@ -1,0 +1,241 @@
+"""🖥️ 이 PC 관리 — 따로 있던 bat 파일(깃허브 연결·충돌 해결·자동 실행 켜기/끄기·진단)을 화면 버튼으로.
+
+- 이 PC 에서 연 화면(127.0.0.1)에서만 동작 (폰에선 보기만) · 키·학습 기록·설정·대화 기록은 안 건드림
+- GitHub 연결: 'sync' 원격 추가 → 받기(처음이면 GitHub 로그인 창) → 동기화 브랜치에 연결(파일 안 지움) → 코드만 올리기
+- 충돌 해결: 진행 중이던 합치기 취소 → PC 변경을 GitHub 'pc-backup/날짜' 에 보관 → 코드 폴더만 GitHub 최신 → 자체 점검 → 앱 다시 켜기
+- 자동 실행: 윈도우 시작 프로그램에 바로가기(CompanyAI.lnk) 만들기/지우기
+- 진단: python -m engine doctor 결과를 그대로 보여 줌
+오래 걸리는 일은 뒤에서 돌고 화면은 2초마다 진행 상황을 받아 감 (JOBS)
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import gitsync as gs
+from .agents import COMPANY_DIR
+
+JOBS: dict[str, dict] = {}
+_jlock = threading.Lock()
+LNK = "CompanyAI.lnk"
+
+
+def _startup_dir() -> Path | None:
+    if os.name != "nt":
+        return None
+    base = os.environ.get("APPDATA")
+    return Path(base) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" if base else None
+
+
+def _conflict() -> str:
+    g = gs.ROOT / ".git"
+    if (g / "rebase-merge").exists() or (g / "rebase-apply").exists():
+        return "합치기(rebase)가 중간에 멈춰 있어요"
+    if (g / "MERGE_HEAD").exists():
+        return "합치기(merge)가 중간에 멈춰 있어요"
+    if gs.enabled():
+        _, out = gs._git("diff", "--name-only", "--diff-filter=U")
+        if out.strip():
+            return f"충돌 파일 {len(out.split())}개"
+    return ""
+
+
+def status() -> dict:
+    git = bool(shutil.which("git"))
+    on = gs.enabled() if git else False
+    out = {"git": git, "connected": on, "os": platform.system(), "sync": dict(gs.STATUS), "conflict": _conflict() if git else "",
+           "jobs": {k: {kk: vv for kk, vv in v.items() if kk != "thread"} for k, v in JOBS.items()}}
+    if on:
+        _, head = gs._git("rev-parse", "--short", "HEAD")
+        _, br = gs._git("rev-parse", "--abbrev-ref", "HEAD")
+        _, cnt = gs._git("rev-list", "--left-right", "--count", f"HEAD...{gs.REMOTE}/{gs.BRANCH}")
+        a, b = (cnt.split() + ["?", "?"])[:2] if cnt else ("?", "?")
+        _, when = gs._git("log", "-1", "--format=%cd", "--date=format:%m-%d %H:%M")
+        out.update(head=head.strip(), branch=br.strip(), ahead=a, behind=b, last_commit=when.strip())
+    sd = _startup_dir()
+    out["autostart"] = None if sd is None else (sd / LNK).exists()
+    return out
+
+
+def _job(kind: str, fn) -> dict:
+    """뒤에서 한 가지씩 (같은 일 두 번 동시에 안 함)"""
+    with _jlock:
+        j = JOBS.get(kind)
+        if j and j.get("running"):
+            return {"ok": False, "message": "이미 하는 중이에요"}
+        j = {"running": True, "ok": None, "log": [], "t": datetime.now().strftime("%m-%d %H:%M:%S")}
+        JOBS[kind] = j
+
+    def say(msg: str):
+        j["log"].append(str(msg))
+        j["log"] = j["log"][-300:]
+
+    def run():
+        try:
+            ok = fn(say)
+            j["ok"] = bool(ok)
+        except Exception as e:
+            say(f"❌ 오류: {type(e).__name__}: {e}")
+            j["ok"] = False
+        finally:
+            j["running"] = False
+            j["end"] = datetime.now().strftime("%m-%d %H:%M:%S")
+
+    threading.Thread(target=run, daemon=True, name=f"pc-{kind}").start()
+    return {"ok": True, "message": "시작했어요"}
+
+
+# ---------- GitHub 연결 ----------
+
+def _connect(say) -> bool:
+    if not shutil.which("git"):
+        say("❌ Git 이 없어요. PowerShell 에서 winget install --id Git.Git -e  또는 git-scm.com 에서 설치한 뒤 다시 눌러 주세요")
+        return False
+    root = gs.ROOT
+    if not (root / ".git").exists():
+        gs._git("init", "-q")
+        say("📁 이 폴더를 Git 폴더로 만들었어요")
+    if gs._git("remote", "get-url", gs.REMOTE)[0]:
+        gs._git("remote", "add", gs.REMOTE, gs.URL)
+    for k, v in (("user.name", "CompanyAI PC"), ("user.email", "companyai-pc@users.noreply.github.com")):
+        if gs._git("config", k)[0]:
+            gs._git("config", k, v)
+    gs._git("config", "core.autocrlf", "true")
+    say("[1/3] GitHub 에서 최신 코드 정보 받는 중… (처음이면 GitHub 로그인 창이 떠요 — 로그인해 주세요)")
+    rc, out = gs._git("fetch", gs.REMOTE, gs.BRANCH, timeout=600)
+    if rc:
+        say(f"❌ 받기 실패 — 인터넷과 GitHub 로그인을 확인하세요 ({out[-160:]})")
+        return False
+    _, cur = gs._git("rev-parse", "--abbrev-ref", "HEAD")
+    if cur.strip() != gs.BRANCH:
+        say("[2/3] 이 폴더를 동기화 브랜치에 연결 (지금 있는 파일은 하나도 안 지워요)")
+        gs._git("symbolic-ref", "HEAD", f"refs/heads/{gs.BRANCH}")
+        gs._git("reset", "-q", "--mixed", f"{gs.REMOTE}/{gs.BRANCH}")
+    else:
+        say("[2/3] 이미 동기화 브랜치에 연결돼 있어요")
+    gs._git("branch", "-q", f"--set-upstream-to={gs.REMOTE}/{gs.BRANCH}")
+    say("[3/3] PC 코드를 GitHub 에 올리기 (코드 폴더만)")
+    r = gs.push("PC 연결")
+    say(("✅ " if r["ok"] else "⚠️ ") + r["message"])
+    say("완료 — 이제 1시간마다, 그리고 자동 개선이 적용될 때마다 GitHub 와 자동으로 맞춰요")
+    return True
+
+
+# ---------- 충돌 해결 ----------
+
+def _fix(say, restart=None) -> bool:
+    if not gs.enabled():
+        say("❌ GitHub 연결이 안 돼 있어요 — 먼저 'GitHub 연결' 을 눌러 주세요")
+        return False
+    with gs._lock:
+        gs._git("rebase", "--abort"); gs._git("merge", "--abort")
+        say("[1/4] GitHub 최신 받는 중…")
+        rc, out = gs._git("fetch", "-q", gs.REMOTE, gs.BRANCH, timeout=300)
+        if rc:
+            say(f"❌ 받기 실패 — 아무것도 안 바꿨어요 ({out[-160:]})")
+            return False
+        say("[2/4] PC 변경을 보관 (코드 폴더만 커밋 → GitHub 백업 브랜치)")
+        gs._git("add", "-A", "--", *[p for p in gs.SYNC_PATHS if (gs.ROOT / p).exists()])
+        gs._staged_safe()
+        if gs._git("diff", "--cached", "--quiet")[0] == 1:
+            gs._git("commit", "-q", "-m", f"PC 변경 (충돌 해결 전 보관, {datetime.now():%Y-%m-%d %H:%M})")
+        _, behind = gs._git("rev-list", "--count", f"{gs.REMOTE}/{gs.BRANCH}..HEAD")
+        if behind.strip() in ("", "0"):
+            say("   PC 에만 있는 변경이 없어서 보관할 게 없어요")
+            gs._git("reset", "-q", "--mixed", f"{gs.REMOTE}/{gs.BRANCH}")
+            gs._git("checkout", f"{gs.REMOTE}/{gs.BRANCH}", "--",
+                    *[p for p in gs.SYNC_PATHS if gs._git("cat-file", "-e", f"{gs.REMOTE}/{gs.BRANCH}:{p}")[0] == 0])
+            name = ""
+        else:
+            name = gs._take_github(say)
+            if not name:
+                say("❌ 백업 올리기 실패 — 아무것도 안 바꾸고 멈췄어요 (GitHub 로그인 확인)")
+                return False
+            say(f"   보관: GitHub '{name}'")
+        say("[3/4] 코드 폴더만 GitHub 최신으로 바꿨어요 (키·기록·설정·대화는 그대로)")
+    say("[4/4] 자체 점검·시나리오 시험 중… (몇 분 걸려요)")
+    ok = True
+    for mod in ("engine.selftest", "tests.scenarios"):
+        if mod == "tests.scenarios" and not (COMPANY_DIR / "tests" / "scenarios.py").exists():
+            continue
+        r = subprocess.run([sys.executable, "-B", "-m", mod], cwd=COMPANY_DIR, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        tail = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()[-1:] or [""]
+        say(("   ✅ " if not r.returncode else "   ❌ ") + tail[0][:160])
+        ok = ok and not r.returncode
+    gs._set(ok, "충돌 해결 완료" if ok else "충돌 해결 뒤 점검 실패")
+    if name:
+        say(f"💡 Claude 에게 '백업 {name} 합쳐줘' 라고 하면 PC 자동 개선 내용을 합쳐 올려요")
+    if ok and restart:
+        say("🔄 앱을 다시 켜요 (10~30초 뒤 화면 새로고침)")
+        restart()
+    elif not ok:
+        say("⚠️ 점검이 실패했어요 — 이 화면을 캡처해서 보여 주세요")
+    return ok
+
+
+# ---------- 자동 실행 ----------
+
+def autostart(on: bool) -> dict:
+    sd = _startup_dir()
+    if sd is None:
+        return {"ok": False, "message": "윈도우에서만 돼요"}
+    lnk = sd / LNK
+    if not on:
+        try:
+            lnk.unlink(missing_ok=True)
+        except OSError as e:
+            return {"ok": False, "message": f"못 지웠어요: {e}"}
+        return {"ok": True, "message": "자동 실행을 껐어요 — PC 를 켜도 자동으로 안 켜져요"}
+    target = COMPANY_DIR / "autostart.cmd"
+    ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{str(lnk)}'); $s.TargetPath='{str(target)}'; "
+          f"$s.WorkingDirectory='{str(COMPANY_DIR)}'; $s.WindowStyle=7; $s.Save()")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True, text=True,
+                           timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as e:
+        return {"ok": False, "message": f"바로가기를 못 만들었어요: {type(e).__name__}"}
+    if r.returncode or not lnk.exists():
+        return {"ok": False, "message": f"바로가기를 못 만들었어요: {(r.stderr or r.stdout).strip()[-160:]}"}
+    return {"ok": True, "message": "자동 실행을 켰어요 — PC 를 켜면 앱이 작게 자동으로 켜져요"}
+
+
+# ---------- 진단 ----------
+
+def _diag(say) -> bool:
+    say("🩺 진단 시작 (Claude 실제 호출·자체 점검 포함 · 최대 몇 분)")
+    p = subprocess.Popen([sys.executable, "-B", "-m", "engine", "doctor"], cwd=COMPANY_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"},
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    t0 = time.time()
+    for line in p.stdout:   # 한 줄씩 바로 화면에
+        if line.strip():
+            say(line.rstrip())
+        if time.time() - t0 > 900:
+            p.kill(); say("⏱️ 15분이 넘어서 멈췄어요"); break
+    rc = p.wait()
+    return rc == 0
+
+
+def start(kind: str, restart=None) -> dict:
+    if kind == "connect":
+        return _job(kind, _connect)
+    if kind == "fix":
+        return _job(kind, lambda say: _fix(say, restart))
+    if kind == "diag":
+        return _job(kind, _diag)
+    if kind == "sync":
+        def _s(say):
+            r = gs.sync_now(say, restart)
+            say(("✅ " if r["ok"] else "⚠️ ") + r["message"])
+            return r["ok"]
+        return _job(kind, _s)
+    return {"ok": False, "message": "모르는 작업"}

@@ -378,6 +378,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({**r, "v": int(time.time())})
             except Exception as e:
                 return self._json({"error": str(e)}, 400)
+        if path == "/api/pc":   # 🖥️ 이 PC 관리 (GitHub·충돌·자동 실행·진단 상태)
+            from . import pcsetup
+            return self._json({**pcsetup.status(), "local": self.client_address[0] in ("127.0.0.1", "::1")})
         if path == "/api/phone":
             if self.client_address[0] not in ("127.0.0.1", "::1"):
                 return self._json({"on": PHONE["on"], "remote": True})
@@ -482,6 +485,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/improve/new":
             req = str(body.get("request", "")).strip()
             return self._json(im.create(req, "", "사장님") if req else {"error": "무엇을 바꿀지 적어 주세요"})
+        if path == "/api/pc":   # 🖥️ 이 PC 에서 연 화면에서만 (폰은 보기만)
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self._json({"ok": False, "message": "이 PC 화면에서만 할 수 있어요"}, 403)
+            from . import pcsetup
+            act = str((body or {}).get("action", ""))
+            if act in ("autostart_on", "autostart_off"):
+                return self._json(pcsetup.autostart(act == "autostart_on"))
+            return self._json(pcsetup.start(act, lambda: threading.Thread(target=_restart, daemon=True).start()))
         if path == "/api/sync":
             from . import gitsync
             return self._json(gitsync.sync_now(log, lambda: threading.Thread(target=_restart, daemon=True).start()))

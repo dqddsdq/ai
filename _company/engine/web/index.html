@@ -587,6 +587,23 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
   #sidebar { width: 260px; }
   #work-big { inset: 56px 8px 8px 8px; }
 }
+
+/* 🖥️ 이 PC */
+.pc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.pc-grid .card { margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.pc-h { display: flex; align-items: center; gap: 12px; }
+.pc-h b { font-size: 15.5px; font-weight: 700; letter-spacing: -.02em; }
+.pc-h .muted { font-size: 12.5px; }
+.pc-ic { width: 40px; height: 40px; border-radius: 12px; background: var(--code-bg); display: grid; place-items: center; font-size: 19px; flex-shrink: 0; }
+.pc-pill { margin-left: auto; font-size: 12px; font-weight: 650; padding: 3px 10px; border-radius: 999px; background: var(--code-bg); color: var(--muted); white-space: nowrap; }
+.pc-pill.ok { background: var(--live-soft); color: var(--live); }
+.pc-pill.bad { background: var(--red-soft); color: var(--red); }
+.pc-pill.run { background: var(--accent-soft); color: var(--accent); }
+.pc-kv { font-size: 13px; color: var(--muted); line-height: 1.65; flex: 1; }
+.pc-kv b { color: var(--text); font-weight: 600; }
+.pc-acts { margin-top: auto; }
+.pc-note { background: var(--accent-soft); border-radius: 12px; padding: 10px 14px; font-size: 13.5px; margin-bottom: 14px; }
+.pc-log { background: var(--code-bg); border-radius: 12px; padding: 12px 14px; font: 12.5px/1.65 ui-monospace, Consolas, monospace; white-space: pre-wrap; max-height: 420px; overflow: auto; margin: 10px 0 0; }
 </style>
 </head>
 <body>
@@ -599,6 +616,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
   <button class="side-btn nav" data-view="trade"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 16h5"/></svg></span>자동매매 <span class="tb" id="trade-badge" hidden></span></button>
   <button class="side-btn nav" data-view="coin"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.5 9.5h4a1.75 1.75 0 0 1 0 3.5h-4h4.5a1.75 1.75 0 0 1 0 3.5h-4.5M11 8v1.5M11 16.5V18"/></svg></span>코인</button>
   <button class="side-btn nav" data-view="improve"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/></svg></span>개선 <span class="tb wait" id="imp-badge" hidden></span></button>
+  <button class="side-btn nav" data-view="pc"><span class="ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>이 PC <span class="tb wait" id="pc-badge" hidden></span></button>
   <div class="side-label">최근 대화</div>
   <div id="conv-list"></div>
   <div class="side-foot"><span id="where">내 PC에서만 실행 중</span><button class="icon-btn" id="phone-btn" title="폰으로 열기" hidden>📱</button><button class="icon-btn" id="theme-btn" title="화면 테마">◐</button></div>
@@ -925,6 +943,38 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
     </div></div>
   </section>
 
+  <!-- 🖥️ 이 PC 관리 -->
+  <section class="view" id="view-pc">
+    <div class="scroll"><div class="column">
+      <div class="page-head">이 PC</div>
+      <p class="page-sub">따로 있던 bat 파일(깃허브 연결 · 충돌 해결 · 자동 실행 켜기/끄기 · 진단)을 여기서 전부 해요. 키·학습 기록·설정·대화 기록은 안 건드려요.</p>
+      <div id="pc-local-note" class="pc-note" hidden>📱 폰에서는 상태만 볼 수 있어요. 버튼은 이 PC 에서 연 화면에서 눌러 주세요.</div>
+      <div class="pc-grid">
+        <div class="card pc-card">
+          <div class="pc-h"><span class="pc-ic">🔗</span><div><b>GitHub 연결·동기화</b><div class="muted">코드만 오가요 · 1시간마다 자동</div></div><span class="pc-pill" id="pc-git-pill">…</span></div>
+          <div class="pc-kv" id="pc-git"></div>
+          <div class="row pc-acts"><button class="btn primary" data-pc="sync">🔄 지금 동기화</button><button class="btn" data-pc="connect">GitHub 연결</button></div>
+        </div>
+        <div class="card pc-card">
+          <div class="pc-h"><span class="pc-ic">🧩</span><div><b>충돌 해결</b><div class="muted">동기화가 계속 실패할 때 한 번</div></div><span class="pc-pill" id="pc-cf-pill">…</span></div>
+          <div class="pc-kv" id="pc-cf"></div>
+          <div class="row pc-acts"><button class="btn" data-pc="fix" data-confirm="PC 변경은 GitHub 백업 브랜치에 먼저 보관하고, 코드 폴더만 GitHub 최신으로 바꾼 뒤 앱을 다시 켜요. 키·기록·설정은 그대로예요. 진행할까요?">충돌 해결하기</button></div>
+        </div>
+        <div class="card pc-card">
+          <div class="pc-h"><span class="pc-ic">⚡</span><div><b>PC 켜면 자동 실행</b><div class="muted">윈도우 시작할 때 앱이 작게 켜짐</div></div><span class="pc-pill" id="pc-as-pill">…</span></div>
+          <div class="pc-kv" id="pc-as"></div>
+          <div class="row pc-acts"><div class="seg" id="pc-as-seg"><button data-as="1">켜기</button><button data-as="0">끄기</button></div></div>
+        </div>
+        <div class="card pc-card">
+          <div class="pc-h"><span class="pc-ic">🩺</span><div><b>진단</b><div class="muted">파이썬·패키지·Claude·토스·텔레그램·자체 점검</div></div><span class="pc-pill" id="pc-dg-pill">…</span></div>
+          <div class="pc-kv" id="pc-dg"></div>
+          <div class="row pc-acts"><button class="btn" data-pc="diag">진단 시작</button></div>
+        </div>
+      </div>
+      <div class="card" id="pc-log-card" hidden><div class="pc-h"><b id="pc-log-title">진행 상황</b><span class="spacer"></span><span class="muted" id="pc-log-time"></span></div><pre class="pc-log" id="pc-log"></pre></div>
+    </div></div>
+  </section>
+
   <section class="view" id="view-improve">
     <div class="scroll"><div class="column">
       <div class="page-head">자기 개선</div>
@@ -1049,6 +1099,8 @@ function show(view) {
   $("#sidebar").classList.remove("open");
   if (view === "tools") renderToolsPage();
   if (view === "improve") renderImprovePage();
+  clearInterval(pcTimer);
+  if (view === "pc") { renderPc(); pcTimer = setInterval(renderPc, 2000); }
   clearInterval(tradeTimer);
   clearInterval(coinTimer);
   clearInterval(cv.timer);
@@ -1726,7 +1778,7 @@ async function renderToolsPage() {
 const TRADE_NUM = ["pick_count", "shadow_count", "arena_replay_per_day", "arena_size", "arena_ai_per_day", "arena_min_trades", "arena_live_n", "arena_live_pct", "arena_ctrl_margin", "arena_half_life_days", "arena_voice_every", "arena_voice_per_day","monthly_target_pct", "max_daily_loss_pct", "stop_loss_pct", "trail_pct", "trail_wide_after_pct", "trail_wide_pct", "partial_tp_pct", "partial_tp_ratio", "take_profit_pct", "surge_min_change_pct",
   "surge_max_change_pct", "surge_volume_ratio", "pre_volume_ratio", "min_trading_value_krw", "max_orders_per_day", "interval_min", "exit_check_sec", "loss_streak_pause", "pause_min", "swing_stop_pct", "swing_trail_pct", "swing_max_days", "ai_max_per_hour", "ai_hold_check_min", "promote_min_trades", "promote_margin_pct", "promote_window_days", "min_size_ratio", "min_win_prob", "stop_min", "stop_max", "limit_min_mult", "limit_max_mult", "loss_pct_min", "loss_pct_max", "mode_down_days", "mode_down_month_pct", "mode_up_trades", "max_position_krw", "max_order_krw", "max_total_krw", "max_daily_loss_krw", "paper_cash_krw", "fee_us_pct", "fee_kr_pct", "tax_kr_pct", "focus_max_pct", "focus_min_samples", "focus_min_ev_pct", "ai_tp_guard_peak", "ai_tp_guard_floor", "lane_share_surge", "lane_share_min", "lane_share_max", "lane_live_days", "lane_live_trades", "regime_half_pct", "regime_stop_pct", "max_per_sector", "live_quality_change", "live_quality_ratio", "live_proof_n", "time_stop_min", "time_stop_up_pct", "stop_slip_pct", "surge_min_change_regular", "surge_buy_cutoff_min"];
 const TRADE_SEL = ["strategy", "budget_mode", "ai_take_profit", "lane_swing_mode", "lane_surge_mode"], TRADE_CHK = ["live_quality", "swing_live", "live_needs_proof", "weekend_study", "regime_on", "tod_filter", "backup_on", "weekly_report", "tomorrow_plan", "improve_effect_check", "lane_auto_share", "lane_auto_live", "lane_cross_review", "ai_decide", "claude_trading", "swing_auto_off", "arena_replay", "arena_replay_market", "shadow_on", "arena_on", "arena_voice", "notes_council", "daily_digest", "arena_promote", "arena_live", "auto_promote", "backtest_on", "auto_pick", "us_premarket", "stop_at_target", "prob_sizing", "ai_chart_check", "ai_check", "auto_tune", "auto_rules", "auto_stop", "auto_limits", "auto_loss", "auto_mode"];
-let tradeTimer = null, coinTimer = null;
+let tradeTimer = null, coinTimer = null, pcTimer = null;
 // 🪙 코인 화면
 async function renderCoin(fillForm = true) {
   let d;
@@ -2338,6 +2390,63 @@ $("#imp-new").onclick = async () => {
 
 
 init();
+
+// ---------- 🖥️ 이 PC ----------
+let pcLast = "";
+const PC_NAMES = { connect: "GitHub 연결", sync: "동기화", fix: "충돌 해결", diag: "진단" };
+function pcPill(el, cls, text) { el.className = "pc-pill" + (cls ? " " + cls : ""); el.textContent = text; }
+async function renderPc() {
+  let d; try { d = await api("/api/pc"); } catch { return; }
+  const J = d.jobs || {}, run = k => J[k] && J[k].running;
+  $("#pc-local-note").hidden = !!d.local;
+  document.querySelectorAll("#view-pc [data-pc], #pc-as-seg button").forEach(b => b.disabled = !d.local || Object.values(J).some(j => j.running));
+  // GitHub
+  if (!d.git) { pcPill($("#pc-git-pill"), "bad", "Git 없음"); $("#pc-git").innerHTML = "Git 이 설치돼 있지 않아요. PowerShell 에서 <code>winget install --id Git.Git -e</code> 실행 후 앱을 다시 켜 주세요."; }
+  else if (!d.connected) { pcPill($("#pc-git-pill"), "bad", "연결 안 됨"); $("#pc-git").innerHTML = "아래 <b>GitHub 연결</b>을 한 번 눌러 주세요 (처음엔 GitHub 로그인 창이 떠요)."; }
+  else {
+    const s = d.sync || {};
+    pcPill($("#pc-git-pill"), run("sync") || run("connect") ? "run" : s.ok === false ? "bad" : "ok", run("sync") || run("connect") ? "하는 중" : s.ok === false ? "최근 실패" : "연결됨");
+    $("#pc-git").innerHTML = `브랜치 <b>${esc(d.branch || "")}</b> · <b>${esc(d.head || "")}</b> (${esc(d.last_commit || "")})<br>` +
+      `GitHub 보다 앞섬 <b>${esc(d.ahead)}</b> · 뒤처짐 <b>${esc(d.behind)}</b>` + (s.last ? `<br>마지막 동기화 ${esc(s.last)} — ${esc(s.msg || "")}` : "");
+  }
+  // 충돌
+  const cf = d.conflict || "", lastFail = (d.sync || {}).ok === false && /충돌|같은 곳|못 합쳤/.test((d.sync || {}).msg || "");
+  pcPill($("#pc-cf-pill"), run("fix") ? "run" : cf || lastFail ? "bad" : "ok", run("fix") ? "해결 중" : cf ? "충돌 있음" : lastFail ? "확인 필요" : "문제 없음");
+  $("#pc-cf").innerHTML = cf ? `⚠️ ${esc(cf)} — <b>충돌 해결하기</b>를 눌러 주세요.` : lastFail ? "최근 동기화가 겹치는 변경 때문에 실패했어요. 계속 그러면 눌러 주세요." :
+    "지금은 충돌이 없어요. PC 변경은 먼저 GitHub 백업 브랜치에 보관한 뒤 코드만 최신으로 바꾸니 잃는 건 없어요.";
+  // 자동 실행
+  const as = d.autostart;
+  pcPill($("#pc-as-pill"), as === null ? "" : as ? "ok" : "", as === null ? "윈도우 전용" : as ? "켜짐" : "꺼짐");
+  $("#pc-as").innerHTML = as === null ? "윈도우 PC 에서만 쓸 수 있어요." : as ? "PC 를 켜면 앱이 작업 표시줄에 작게 자동으로 켜져요. 앱이 켜져 있는 동안엔 절전 모드로 안 들어가요." : "지금은 PC 를 켜도 앱이 자동으로 안 켜져요.";
+  document.querySelectorAll("#pc-as-seg button").forEach(b => { b.classList.toggle("on", as !== null && (b.dataset.as === "1") === !!as); if (as === null) b.disabled = true; });
+  // 진단
+  const dg = J.diag;
+  pcPill($("#pc-dg-pill"), !dg ? "" : dg.running ? "run" : dg.ok ? "ok" : "bad", !dg ? "아직 안 함" : dg.running ? "진단 중" : dg.ok ? "모두 정상" : "문제 있음");
+  $("#pc-dg").innerHTML = dg && !dg.running ? `마지막 진단 ${esc(dg.end || dg.t)} — ${dg.ok ? "🎉 모두 정상이에요" : "아래 결과에서 ❌ 와 👉 해결 방법을 확인해 주세요"}` : "문제가 있을 때 눌러 보세요. Claude 실제 호출까지 확인해서 1~3분 걸려요.";
+  // 진행 상황 (가장 최근 작업)
+  const latest = Object.entries(J).sort((a, b) => ((b[1].running ? "~" : "") + b[1].t).localeCompare((a[1].running ? "~" : "") + a[1].t))[0];
+  if (latest) {
+    const [k, j] = latest, txt = (j.log || []).join("\n");
+    $("#pc-log-card").hidden = false;
+    $("#pc-log-title").textContent = `${PC_NAMES[k] || k} ${j.running ? "— 하는 중…" : j.ok ? "— ✅ 끝" : "— ⚠️ 끝 (문제 있음)"}`;
+    $("#pc-log-time").textContent = j.t || "";
+    if (txt !== pcLast) { const el = $("#pc-log"); const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 20; el.textContent = txt; if (atEnd) el.scrollTop = el.scrollHeight; pcLast = txt; }
+  }
+  const badge = $("#pc-badge"); const warn = !d.connected || cf || lastFail;
+  badge.hidden = !warn; badge.textContent = warn ? "!" : "";
+}
+document.querySelectorAll("#view-pc [data-pc]").forEach(b => b.onclick = async () => {
+  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  const r = await api("/api/pc", { action: b.dataset.pc });
+  if (!r.ok) alert(r.message || "실패");
+  pcLast = ""; renderPc();
+});
+document.querySelectorAll("#pc-as-seg button").forEach(b => b.onclick = async () => {
+  const r = await api("/api/pc", { action: b.dataset.as === "1" ? "autostart_on" : "autostart_off" });
+  if (!r.ok) alert(r.message || "실패");
+  renderPc();
+});
+setTimeout(() => api("/api/pc").then(d => { const w = !d.connected || d.conflict; const b = $("#pc-badge"); b.hidden = !w; b.textContent = w ? "!" : ""; }).catch(() => {}), 1500);
 </script>
 </body>
 </html>

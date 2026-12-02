@@ -1300,6 +1300,29 @@ def 코인_지정가_가상채움_실전취소는_봇주문만():
                     os.environ[k] = v
 
 
+@case
+def 이PC_관리_상태와_작업():
+    import time
+    from . import pcsetup
+    d = pcsetup.status()
+    assert {"git", "connected", "conflict", "autostart", "jobs", "sync"} <= set(d), d
+    assert not pcsetup.start("모르는것")["ok"]
+    import threading as _th
+    go = _th.Event()
+    pcsetup._job("t", lambda say: (say("하나"), go.wait(5), True)[2])
+    assert not pcsetup._job("t", lambda say: True)["ok"], "같은 일 동시에 두 번 안 함"
+    go.set()
+    for _ in range(50):
+        if not pcsetup.JOBS["t"]["running"]:
+            break
+        time.sleep(0.05)
+    assert pcsetup.JOBS["t"]["ok"] is True and pcsetup.JOBS["t"]["log"] == ["하나"]
+    pcsetup.JOBS.pop("t", None)
+    assert "_staged_safe" in Path(pcsetup.__file__).read_text(encoding="utf-8"), "올리기 전 키·기록 거르기"
+    if pcsetup._startup_dir() is None:
+        assert not pcsetup.autostart(True)["ok"]
+
+
 def run(verbose: bool = True) -> tuple[int, int, list[str]]:
     fails = []
     for fn in CASES:
