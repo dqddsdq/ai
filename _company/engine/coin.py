@@ -30,6 +30,7 @@ BOOK = 1_000_000.0
 MAX_POS = 3
 SLIP = 0.05          # % 한쪽 (호가 위에 더)
 LOSS_COOLDOWN = 30 * 60
+MAKER_WAIT = 30      # 초 · 지정가 매수가 이 안에 안 채워지면 취소
 SCAN_EVERY = 15      # 초 · 1분봉·호가창 후보 확인 간격 (따로 도는 스레드 · 보유 정리는 1초마다)
 SCAN_TOP = 25        # 오늘 많이 오른 순 이만큼만 1분봉 받음
 _lock = threading.Lock()
@@ -61,6 +62,14 @@ STRATS = [
     {"id": "V1", "name": "눌림 반등 짧게", "dip": 0.8, "ob_min": 0.55, "max_spread": 0.15, "tp": 0.6, "sl": 0.8, "trail": 9.0, "hold": 20, "time_min": 10},
     {"id": "V2", "name": "급락 반등", "dip": 1.5, "ob_min": 0.55, "max_spread": 0.2, "tp": 1.0, "sl": 1.2, "trail": 9.0, "hold": 30, "time_min": 15},
     {"id": "V3", "name": "급락 반등 강하게", "dip": 2.5, "ob_min": 0.6, "max_spread": 0.25, "tp": 1.5, "sl": 1.8, "trail": 9.0, "hold": 45, "time_min": 20},
+    # 📌 지정가(메이커): 매수1호가에 걸어 두고 누가 팔아 줄 때만 삼(30초 안 채워지면 취소) · 익절도 목표가에 걸어 둠 → 호가 차이·미끄러짐 안 냄
+    #    (손절·시간 손절·최대 보유는 바로 팔기) · 채워지는 건 주로 값이 내려올 때라 불리하게 채워지는 것도 그대로 반영
+    {"id": "K1", "name": "📌 호가 불균형 지정가", "maker": True, "ob_imb": 0.6, "ret5": 0.0, "max_spread": 0.15, "tp": 0.5, "sl": 0.5, "trail": 9.0,
+     "hold": 20, "time_min": 8},
+    {"id": "K2", "name": "📌 눌림 지정가", "maker": True, "dip": 0.8, "ob_min": 0.55, "max_spread": 0.15, "tp": 0.5, "sl": 0.8, "trail": 9.0,
+     "hold": 20, "time_min": 10},
+    {"id": "K3", "name": "📌 잦은 매매 지정가", "maker": True, "ret5": 0.3, "vol": 1.5, "max_spread": 0.12, "tp": 0.4, "sl": 0.4, "trail": 9.0,
+     "hold": 10, "time_min": 5},
     {"id": "R1", "name": "🎲 잦은 매매 대조군", "rand": 0.2, "max_spread": 0.12, "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8},
 ]
 
@@ -194,7 +203,7 @@ def active(d: dict) -> list[dict]:
 
 
 def _ctrl(s: dict) -> str:
-    return s.get("ctrl") or ("R1" if s["id"][0] in "SOV" else "R0")
+    return s.get("ctrl") or ("R1" if s["id"][0] in "SOVK" else "R0")
 
 
 def evolve(d: dict, rnd: random.Random | None = None) -> list[str]:
@@ -242,12 +251,12 @@ def load() -> dict:
     d.setdefault("strats", {})
     for s in all_strats(d):
         v = d["strats"].setdefault(s["id"], {})
-        v.setdefault("pos", {}); v.setdefault("trades", []); v.setdefault("cash", BOOK); v.setdefault("cool", {})
+        v.setdefault("pos", {}); v.setdefault("trades", []); v.setdefault("cash", BOOK); v.setdefault("cool", {}); v.setdefault("wait", {})
     d.setdefault("t", "")
     return d
 
 
-def _fees(c: dict, coin: str | None = None) -> tuple[float, float]:
+def _fees(c: dict, coin: str | None = None, maker: bool = False) -> tuple[float, float]:
     """(판단용, 실제) 수수료 비율 — 🤖 알아서: 코인원 키가 있으면 내 실제 수수료(코인별 taker)를 받아 씀
     · 판단용 = max(실제, 기본 coin_fee_pct) → 이벤트 0% 가 끝나도 전략이 안 망가지게 보수적으로
     · 실제 = 지금 내 수수료 (이벤트였다면 성적 ret_ev 에 씀) · 키 없으면 설정값 그대로"""
@@ -261,9 +270,9 @@ def _fees(c: dict, coin: str | None = None) -> tuple[float, float]:
             f = {}
         x = f.get(coin) if coin else None
         if x is None and f:
-            x = {"taker": st.median(v["taker"] for v in f.values())}
+            x = {"taker": st.median(v["taker"] for v in f.values()), "maker": st.median(v.get("maker", v["taker"]) for v in f.values())}
         if x is not None:
-            real = float(x["taker"])
+            real = float(x.get("maker", x["taker"]) if maker else x["taker"])
             base = max(base, real)
     return base / 100, real / 100
 
@@ -289,12 +298,31 @@ def exits(c: dict) -> list[str]:
         dirty = False
         for s in all_strats(d):
             v = d["strats"][s["id"]]
+            for coin, w in list((v.get("wait") or {}).items()):   # 📌 걸어 둔 지정가 매수: 누가 그 값까지 팔아 줬으면 채움 · 30초 지나면 취소
+                t = tk.get(coin) or {}
+                if t.get("ask") and (t["ask"] <= w["px"] or float(t.get("last") or 9e18) < w["px"]):
+                    fee_m, _ = _fees(c, coin, maker=True)
+                    qty = w["cost"] * (1 - fee_m) / w["px"]
+                    v["pos"][coin] = {"px": w["cost"] / qty, "qty": qty, "cost": w["cost"], "t": now, "at": _now(), "hi": w["cost"] / qty, "f": w.get("f", {}),
+                                      "maker": True, "wait_s": round(now - w["t"])}
+                    del v["wait"][coin]
+                    dirty = True
+                    out.append(f"🪙 {s['name']} {coin.upper()} 지정가 채워짐 ({round(now - w['t'])}초)")
+                elif now - w["t"] > MAKER_WAIT:
+                    v["cash"] += w["cost"]
+                    v["n_expire"] = int(v.get("n_expire", 0)) + 1
+                    del v["wait"][coin]
+                    dirty = True
             for coin, p in list(v["pos"].items()):
                 t = tk.get(coin)
                 if not t or not t.get("bid"):
                     continue
                 fee, ev_fee = _fees(c, coin)
                 bid = t["bid"] * (1 - slip() / 100)
+                tgt = p["px"] * (1 + float(p.get("tp") or s["tp"]) / 100)
+                if p.get("maker") and (t["bid"] >= tgt or float(t.get("last") or 0) > tgt):   # 📌 익절 지정가가 채워짐 (미끄러짐 없음 · 메이커 수수료)
+                    bid = tgt
+                    fee, ev_fee = _fees(c, coin, maker=True)
                 r = (bid / p["px"] - 1) * 100
                 if bid > float(p.get("hi") or p["px"]):
                     p["hi"] = bid
@@ -302,7 +330,7 @@ def exits(c: dict) -> list[str]:
                 peak = (p["hi"] / p["px"] - 1) * 100
                 drop = (bid / p["hi"] - 1) * 100
                 mins = (now - p["t"]) / 60
-                why = ("익절" if r >= float(p.get("tp") or s["tp"]) else "손절" if r <= -s["sl"] else
+                why = ("익절" if r >= float(p.get("tp") or s["tp"]) - 1e-9 else "손절" if r <= -s["sl"] else
                        "수익 지키기" if peak >= s["trail"] and drop <= -s["trail"] else
                        "시간 손절" if mins >= s["time_min"] and peak < time_bar(p.get("tp") or s["tp"]) and r <= 0.05 else "최대 보유" if mins >= s["hold"] else "")
                 if why:
@@ -365,16 +393,25 @@ def scan(c: dict, rnd: random.Random | None = None) -> list[str]:
             v = d["strats"][s["id"]]
             per = BOOK / MAX_POS
             for coin, f in sorted(feats.items(), key=lambda kv: -kv[1]["ret5"]):
-                if len(v["pos"]) >= MAX_POS or coin in v["pos"] or float(v["cool"].get(coin, 0)) > now or v["cash"] < per * 0.5:
+                if len(v["pos"]) + len(v.get("wait") or {}) >= MAX_POS or coin in v["pos"] or coin in (v.get("wait") or {}) \
+                        or float(v["cool"].get(coin, 0)) > now or v["cash"] < per * 0.5:
                     continue
                 t = tk.get(coin) or {}
                 if not (t.get("ask") and t.get("bid")):
                     continue
-                fee, _ = _fees(c, coin)
-                cost_rt = (fee * 2) * 100 + slip() * 2 + (t["ask"] / t["bid"] - 1) * 100   # 🤖 한 번 사고팔 때 드는 비용(%)
+                fee, _ = _fees(c, coin, maker=bool(s.get("maker")))
+                cost_rt = (fee * 2) * 100 + (0 if s.get("maker") else slip() * 2 + (t["ask"] / t["bid"] - 1) * 100)   # 🤖 한 번 사고팔 때 드는 비용(%) · 지정가는 수수료만
                 if float(s["tp"]) < cost_rt * 1.5:   # 익절 목표가 비용을 못 넘으면 그 전략은 이 코인 안 삼
                     continue
                 if not _wants(s, f, rnd):
+                    continue
+                if s.get("maker"):   # 📌 매수1호가에 걸어 둠 (채워지면 exits 가 보유로 옮김)
+                    cost = min(per, v["cash"])
+                    v["cash"] -= cost
+                    w_ = {"px": t["bid"], "cost": cost, "t": now, "f": f}
+                    v.setdefault("wait", {})[coin] = w_
+                    signals.append((s, coin, {"tp": s["tp"], "limit": t["bid"]}))
+                    out.append(f"🪙 {s['name']} {coin.upper()} 지정가 걸어 둠")
                     continue
                 ask = t["ask"] * (1 + slip() / 100)
                 cost = min(per, v["cash"])
@@ -432,7 +469,8 @@ def _rows(d: dict) -> list[dict]:
         st_ = stats(v["trades"])
         st_["recent"] = stats(v["trades"][-30:]).get("avg")   # 최근 30건 (요즘 실력)
         rows.append({"id": s["id"], "name": s["name"], "held": len(v["pos"]), **st_, "retired": s["id"] in ret, "ctrl": _ctrl(s),
-                     "rule": f"익절 {s['tp']:g}% · 손절 {s['sl']:g}% · 최대 {s['hold']}분"})
+                     "rule": f"익절 {s['tp']:g}% · 손절 {s['sl']:g}% · 최대 {s['hold']}분"
+                             + (f" · 📌 지정가 (대기 {len(v.get('wait') or {})} · 안 채워져 취소 {int(v.get('n_expire', 0))})" if s.get("maker") else "")})
     by_id = {r["id"]: r for r in rows}
     for r in rows:   # 잦은 매매(S)·호가(O)·눌림(V) 와 그 변형은 잦은 매매 대조군(R1) 과, 나머지는 R0 과 비교
         ctrl = by_id.get(r["ctrl"], {})

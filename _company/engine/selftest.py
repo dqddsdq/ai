@@ -868,7 +868,7 @@ def 코인_실전은_출금없고_봇수량만():
     from . import coinlive
     src = Path(coinlive.__file__).read_text(encoding="utf-8")
     code = "\n".join(x for x in src.splitlines() if not x.strip().startswith("#") and '"""' not in x)
-    assert set(coinlive.ALLOWED) == {"/v2.1/order", "/v2.1/order/detail", "/v2.1/account/balance/all"}, coinlive.ALLOWED
+    assert set(coinlive.ALLOWED) == {"/v2.1/order", "/v2.1/order/detail", "/v2.1/order/cancel", "/v2.1/account/balance/all"}, coinlive.ALLOWED
     assert not _re.search(r"withdraw|transaction|address|/coin/|deposit|출금\(", code), "실전 모듈에 출금·입출금 코드가 있음"
     assert len(_re.findall(r"urlopen\(", code)) == 2 and code.count("data=") == 1, "개인 요청은 _post 한 곳에서만 (나머지 하나는 공개 시장 정보 GET)"
     try:
@@ -1204,6 +1204,100 @@ def 선생회의_근거_제안은_그림자로만():
             assert council.monday_due(_dt(2026, 12, 7, 9, tzinfo=council.KST)) and not council.monday_due(_dt(2026, 12, 8, 9, tzinfo=council.KST))
         finally:
             council._file, council._wk_file, arena.load, shadow.add_seeds, council._teachers = o
+
+
+@case
+def 코인_지정가_가상채움_실전취소는_봇주문만():
+    import os
+    import time
+    from . import coin, coinlive
+    # ① 가상: 매수1호가에 걸어 둠 → 값이 내려와야 채움 · 30초 지나면 취소(돈 돌려받음) · 익절은 목표가에서 수수료만
+    o = (coin._file, coin.tickers, coin.candles, coin.orderbook, coin.features, coin.ob_features, coin.time.sleep)
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            coin._file = lambda: Path(d) / "coin.json"
+            tk = {"aaa": {"last": 1000.0, "first": 990.0, "high": 1000, "low": 980, "value": 9e9, "ask": 1000.5, "bid": 1000.0}}
+            coin.tickers = lambda: tk
+            coin.candles = lambda c_, n=60: []
+            coin.orderbook = lambda c_, size=15: {}
+            coin.features = lambda c_, t, b: {"coin": c_, "ret5": 0.5, "vol": 2.0, "day": 1.0, "ret30": 0.5, "from_high": 0.0, "spread": 0.05, "ob_imb": 0.7}
+            coin.ob_features = lambda ob, last: {}
+            coin.time.sleep = lambda s_: None
+            c = {"coin_on": True, "coin_fee_pct": 0.02, "coin_fee_event_pct": 0.0, "coin_fee_auto": False, "coin_min_value": 1}
+            coin.scan(c)
+            v = coin.load()["strats"]["K1"]
+            assert "aaa" in v["wait"] and not v["pos"] and abs(v["wait"]["aaa"]["px"] - 1000.0) < 1e-9, v
+            cash0 = v["cash"]
+            coin.exits(c)
+            assert "aaa" in coin.load()["strats"]["K1"]["wait"], "값이 안 내려왔는데 채움"
+            tk["aaa"].update(last=999.0, ask=999.5, bid=999.0)
+            coin.exits(c)
+            v = coin.load()["strats"]["K1"]
+            assert "aaa" in v["pos"] and v["pos"]["aaa"]["maker"] and not v["wait"], v
+            tgt = v["pos"]["aaa"]["px"] * 1.005
+            tk["aaa"].update(last=tgt + 0.1, ask=tgt + 0.5, bid=tgt - 0.3)   # 매수1호가는 아직 아래지만 목표가 위로 체결됨 → 익절 지정가 채움
+            coin.exits(c)
+            v = coin.load()["strats"]["K1"]
+            assert not v["pos"] and v["trades"][-1]["why"] == "익절" and abs(v["trades"][-1]["ret"] - 0.5 + 0.02) < 0.03, v["trades"][-1:]
+            dd = coin.load(); dd["strats"]["K2"]["wait"] = {"bbb": {"px": 10.0, "cost": 1000.0, "t": time.time() - 60, "f": {}}}
+            dd["strats"]["K2"]["cash"] -= 1000.0; k2cash = dd["strats"]["K2"]["cash"]; coin.store.save(coin._file(), dd)
+            coin.exits(c)
+            v2 = coin.load()["strats"]["K2"]
+            assert not v2["wait"] and abs(v2["cash"] - k2cash - 1000.0) < 1e-6 and v2["n_expire"] == 1, "30초 지난 지정가는 취소·돈 돌려받기"
+            assert cash0 < coin.BOOK
+        finally:
+            coin._file, coin.tickers, coin.candles, coin.orderbook, coin.features, coin.ob_features, coin.time.sleep = o
+    # ② 실전: post_only 지정가 → 30초 안 채워지면 그 주문 번호만 취소 · 일부 채워진 만큼만 봇 보유
+    bal = {"KRW": 10000.0, "XRP": 100.0}
+    sent, cancels = [], []
+    state_ = {"exec": 0.0, "status": "LIVE"}
+    def fake(path, body=None, timeout=10):
+        if path == "/v2.1/account/balance/all":
+            return {"balances": [{"currency": k, "available": str(v)} for k, v in bal.items()]}
+        if path == "/v2.1/order":
+            sent.append(dict(body)); return {"order_id": "bot1"}
+        if path == "/v2.1/order/cancel":
+            cancels.append(body["order_id"]); state_["status"] = "CANCELED"; return {}
+        if path == "/v2.1/order/detail":
+            return {"order": {"status": state_["status"], "executed_qty": str(state_["exec"]), "average_executed_price": "999"}}
+        raise AssertionError(path)
+    o2 = (coinlive._post, coinlive._file, coinlive.time.sleep, os.environ.get("COINONE_ACCESS_TOKEN"), os.environ.get("COINONE_SECRET_KEY"))
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            coinlive._post = fake
+            coinlive._file = lambda: Path(d) / "live.json"
+            coinlive.time.sleep = lambda s_: None
+            coinlive._units["xrp"] = {"unit": 1.0, "min": 5000.0, "ok": True, "t": time.time() + 1e6}
+            os.environ["COINONE_ACCESS_TOKEN"] = "t"; os.environ["COINONE_SECRET_KEY"] = "s"
+            c = {"coin_live": True, "coin_live_budget_krw": 0, "coin_live_strat": "K1", "coin_live_max_loss_pct": 0, "coin_fee_auto": False}
+            st_ = {"id": "K1", "name": "k", "maker": True, "tp": 0.5, "sl": 0.5, "trail": 9.0, "hold": 20, "time_min": 8}
+            tk = {"xrp": {"ask": 1000.0, "bid": 999.4, "last": 1000.0}}
+            rows = [{"id": "K1", "name": "k", "n": 0}]
+            assert coinlive.on_signal(c, "K1", "xrp", {"tp": 0.5}, st_, tk, rows), coinlive._diag
+            b = sent[-1]
+            assert b["type"] == "LIMIT" and b["post_only"] is True and b["price"] == "999" and b["side"] == "BUY", b
+            assert not coinlive.on_signal(c, "K1", "xrp", {"tp": 0.5}, st_, tk, rows), "대기 중인 코인 또 삼"
+            coinlive.tick(c, tk)
+            assert "xrp" in coinlive.load()["wait"] and not cancels, "30초 전엔 기다림"
+            dd = coinlive.load(); dd["wait"]["xrp"]["t"] -= 60; coinlive.store.save(coinlive._file(), dd)
+            state_["exec"] = 3.0; bal["XRP"] += 3.0; bal["KRW"] -= 2997
+            coinlive.tick(c, tk)
+            dd = coinlive.load()
+            assert cancels == ["bot1"] and not dd["wait"] and abs(dd["pos"]["xrp"]["qty"] - 3.0) < 1e-9, (cancels, dd)
+            assert dd["pos"]["xrp"]["maker"] and abs(bal["XRP"] - 103.0) < 1e-9
+            # 실전 끄면 걸어 둔 주문 바로 취소
+            dd["pos"] = {}; coinlive.store.save(coinlive._file(), dd)
+            state_.update(exec=0.0, status="LIVE"); cancels.clear()
+            assert coinlive.on_signal(c, "K1", "xrp", {"tp": 0.5}, st_, tk, rows)
+            coinlive.tick(dict(c, coin_live=False), tk)
+            assert cancels == ["bot1"] and not coinlive.load()["wait"] and not coinlive.load()["pos"]
+        finally:
+            coinlive._post, coinlive._file, coinlive.time.sleep = o2[0], o2[1], o2[2]
+            for k, v in (("COINONE_ACCESS_TOKEN", o2[3]), ("COINONE_SECRET_KEY", o2[4])):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 def run(verbose: bool = True) -> tuple[int, int, list[str]]:

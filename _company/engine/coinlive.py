@@ -28,10 +28,11 @@ from .agents import COMPANY_DIR
 
 KST = timezone(timedelta(hours=9))
 BASE = "https://api.coinone.co.kr"
-ALLOWED = ("/v2.1/order", "/v2.1/order/detail", "/v2.1/account/balance/all")   # 주문·주문 조회·잔고 — 이 밖은 절대 안 부름
+ALLOWED = ("/v2.1/order", "/v2.1/order/detail", "/v2.1/order/cancel", "/v2.1/account/balance/all")   # 주문·주문 조회·봇 주문 취소·잔고 — 이 밖은 절대 안 부름
 MIN_ORDER = 5000.0
 BUY_CAP = 0.3     # % 매도1호가 위로 이 이상은 안 삼
 SELL_FLOOR = 1.0  # % 매수1호가 아래로 이 이하로는 안 팜 (못 팔면 다음 초에 다시)
+MAX_WAIT = 30    # 초 · 📌 지정가 매수가 이 안에 다 안 채워지면 남은 건 취소 (봇이 낸 주문 번호만)
 MAX_SLOTS = 10   # 동시에 가질 코인 수 최대 (원화가 많아도 이만큼 나눠서)
 _lock = threading.Lock()
 _err = {"n": 0, "t": 0.0}
@@ -125,6 +126,18 @@ def _order(side: str, coin: str, *, amount: float | None = None, qty: float | No
     return str(_post("/v2.1/order", body).get("order_id") or "")
 
 
+def _limit_buy(coin: str, price: float, qty: float) -> str:
+    """📌 지정가 매수 (post_only: 바로 체결될 값이면 거래소가 거절 → 항상 메이커)"""
+    body = {"side": "BUY", "quote_currency": "KRW", "target_currency": coin.upper(), "type": "LIMIT",
+            "price": _fmt(price, 4), "qty": _fmt(qty), "post_only": True}
+    return str(_post("/v2.1/order", body).get("order_id") or "")
+
+
+def _cancel(coin: str, oid: str) -> None:
+    """봇이 낸 주문 번호 하나만 취소 (사장님 주문은 번호를 모르니 못 건드림)"""
+    _post("/v2.1/order/cancel", {"order_id": oid, "quote_currency": "KRW", "target_currency": coin.upper()})
+
+
 def _detail(coin: str, oid: str) -> dict:
     try:
         return _post("/v2.1/order/detail", {"quote_currency": "KRW", "target_currency": coin.upper(), "order_id": oid}).get("order") or {}
@@ -135,7 +148,7 @@ def _detail(coin: str, oid: str) -> dict:
 def load() -> dict:
     d = store.load(_file(), lambda: {})
     d.setdefault("pos", {}); d.setdefault("trades", []); d.setdefault("day", ""); d.setdefault("day_pnl", 0.0)
-    d.setdefault("halt_until", 0.0); d.setdefault("streak", 0); d.setdefault("last", "")
+    d.setdefault("halt_until", 0.0); d.setdefault("streak", 0); d.setdefault("last", ""); d.setdefault("wait", {})
     return d
 
 
@@ -198,12 +211,12 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
         _d("signal", f"{sid} 가상 매수 {coin.upper()}")
         if sid not in chosen:
             return ""
-        if coin in d["pos"]:
+        if coin in d["pos"] or coin in d["wait"]:
             return _d("skip", f"{coin.upper()} 이미 실전 보유")
         t = tk.get(coin) or {}
         if not t.get("ask"):
             return ""
-        used = sum(float(p["cost"]) for p in d["pos"].values())
+        used = sum(float(p["cost"]) for p in d["pos"].values()) + sum(float(w["amt"]) for w in d["wait"].values())
         try:
             mk = _market(coin)
             if not mk["ok"]:
@@ -214,11 +227,23 @@ def on_signal(c: dict, sid: str, coin: str, paper_pos: dict, strat: dict, tk: di
             if not d.get("day_base"):
                 d["day_base"] = budget
             slots = max(1, min(MAX_SLOTS, int(budget // (MIN_ORDER * 1.1))))
-            if len(d["pos"]) >= slots:
+            if len(d["pos"]) + len(d["wait"]) >= slots:
                 return _d("skip", f"자리 다 참 ({len(d['pos'])}/{slots} · 원화가 더 있으면 늘어남)")
             amt = int(min(budget / slots, budget - used, cash * 0.995))
             if amt < max(MIN_ORDER, mk["min"]) * 1.02:
                 return _d("skip", f"원화 부족 (살 수 있는 돈 {amt:,}원 · 최소 주문 {max(MIN_ORDER, mk['min']):,.0f}원)")
+            if strat.get("maker") and t.get("bid"):   # 📌 지정가: 매수1호가에 걸어 두고 1초마다 확인 (30초 지나면 남은 것 취소)
+                px_l = _tick_round(float(t["bid"]), mk["unit"], up=False)
+                oid = _limit_buy(coin, px_l, amt / px_l)
+                d["wait"][coin] = {"oid": oid, "sid": sid, "t": time.time(), "px": px_l, "amt": amt, "c0": b0.get(coin.upper(), 0),
+                                   "tp": float(paper_pos.get("tp") or strat["tp"]), "sl": strat["sl"], "trail": strat["trail"],
+                                   "hold": strat["hold"], "time_min": strat["time_min"]}
+                d["last"] = _now()
+                store.save(_file(), d)
+                msg = f"💰🪙 실전 지정가 매수 걸어 둠 {coin.upper()} ({strat['name']} 따라) {amt:,}원"
+                _d("buy", f"{coin.upper()} 지정가 {amt:,}원 걸어 둠")
+                log(msg)
+                return msg
             oid = _order("BUY", coin, amount=amt, limit_price=_tick_round(t["ask"] * (1 + BUY_CAP / 100), mk["unit"], up=False))
             time.sleep(0.6)
             b1 = _bal()
@@ -262,9 +287,10 @@ def tick(c: dict, tk: dict, log=print) -> list[str]:
         return out
     with _lock:
         d = load()
-        if not d["pos"]:
+        if not d["pos"] and not d["wait"]:
             return out
         now = time.time()
+        out += _waits(c, d, log)
         for coin, p in list(d["pos"].items()):
             t = tk.get(coin) or {}
             bid = float(t.get("bid") or 0)
@@ -309,7 +335,7 @@ def tick(c: dict, tk: dict, log=print) -> list[str]:
                 d["halt_until"], d["streak"] = now + 3600, 0
             slip_sell = round((1 - (got / sold) / bid) * 100 - _fee_real(c, coin), 4)   # 매수1호가보다 얼마나 싸게 팔렸나 (수수료 뺀)
             d["trades"].append({"coin": coin, "in": p["at"], "out": _now(), "ret": round(ret, 3), "pnl": round(pnl), "why": why,
-                                "sid": p["sid"], "mins": round(mins), "slip_buy": p.get("slip_buy"), "slip_sell": slip_sell})
+                                "sid": p["sid"], "mins": round(mins), "slip_buy": p.get("slip_buy"), "slip_sell": slip_sell, "maker": bool(p.get("maker"))})
             d["trades"] = d["trades"][-500:]
             left = p["qty"] - sold
             if left * bid >= MIN_ORDER * 0.5:   # 덜 팔렸으면 남은 것 다음 초에
@@ -319,6 +345,52 @@ def tick(c: dict, tk: dict, log=print) -> list[str]:
             out.append(f"💰🪙 실전 {why} {coin.upper()} {ret:+.2f}% ({pnl:+,.0f}원)")
         d["last"] = _now()
         store.save(_file(), d)
+    return out
+
+
+def _waits(c: dict, d: dict, log=print) -> list[str]:
+    """📌 걸어 둔 지정가 매수 확인: 다 채워졌거나 30초 지났으면(남은 건 취소) 채워진 만큼만 봇 보유로 · 실전 꺼지면 바로 취소"""
+    out: list[str] = []
+    now = time.time()
+    for coin, w in list(d["wait"].items()):
+        od = _detail(coin, w["oid"])
+        st_ = str(od.get("status") or "").upper()
+        done = st_ in ("FILLED", "CANCELED", "CANCELLED")
+        if not done and (now - w["t"] > MAX_WAIT or not c.get("coin_live")):
+            try:
+                _cancel(coin, w["oid"])
+            except Exception as e:
+                if now - w["t"] < MAX_WAIT * 4:   # 취소가 안 되면 다음 초에 다시 (계속 안 되면 체결 확인만)
+                    _note_err(log, "지정가 취소", e)
+                    continue
+            od = _detail(coin, w["oid"]) or od
+            done = True
+        if not done:
+            continue
+        ex = float(od.get("executed_qty") or 0)
+        try:
+            got = min(ex, _bal().get(coin.upper(), 0) - float(w.get("c0", 0))) if ex > 0 else 0.0
+        except Exception:
+            got = ex
+        got = got if got > 0 else ex
+        del d["wait"][coin]
+        if ex <= 0:
+            _d("skip", f"{coin.upper()} 지정가 안 채워져 취소")
+            continue
+        avg = float(od.get("average_executed_price") or w["px"])
+        try:
+            from . import coin as _coin
+            fee_m = _coin._fees(c, coin, maker=True)[1]
+        except Exception:
+            fee_m = 0.0
+        spent = ex * avg * (1 + fee_m)
+        d["pos"][coin] = {"qty": got, "cost": spent, "px": spent / got, "hi": spent / got, "t": now, "at": _now(), "sid": w["sid"], "oid": w["oid"],
+                          "tp": w["tp"], "sl": w["sl"], "trail": w["trail"], "hold": w["hold"], "time_min": w["time_min"], "miss": 0,
+                          "maker": True}
+        msg = f"💰🪙 실전 지정가 매수 채워짐 {coin.upper()} {spent:,.0f}원 ({round(now - w['t'])}초)"
+        _d("buy", msg)
+        log(msg)
+        out.append(msg)
     return out
 
 
@@ -332,6 +404,9 @@ def status(c: dict, rows: list[dict], tk: dict) -> dict:
         bid = float((tk.get(coin) or {}).get("bid") or 0)
         pos.append({"coin": coin.upper(), "sid": p["sid"], "cost": round(p["cost"]), "mins": round((time.time() - p["t"]) / 60),
                     "ret": round((bid / p["px"] - 1) * 100, 2) if bid else None, "tp": p["tp"], "sl": p["sl"]})
+    for coin, w in d["wait"].items():   # 📌 걸어 둔 지정가 (아직 안 채워짐)
+        pos.append({"coin": coin.upper(), "sid": f"{w['sid']} 📌지정가 대기", "cost": round(w["amt"]), "mins": round((time.time() - w["t"]) / 60),
+                    "ret": None, "tp": w["tp"], "sl": w["sl"]})
     done = [t for t in d["trades"] if t.get("ret") is not None]
     return {"on": bool(c.get("coin_live")), "keys": has_keys(), "block": st_, "chosen": chosen, "why": why, "pos": pos, "diag": dict(_diag),
             "recent": list(reversed(d["trades"][-20:])), "n": len(done),
