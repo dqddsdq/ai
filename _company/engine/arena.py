@@ -360,6 +360,8 @@ def _probe_tick(d: dict, market: str, quotes: dict, minutes, day: str, now: floa
         over = pr["day"] != day or (minutes is not None and minutes >= 380)
         if px:
             pr["last"] = px
+            pr["hi"] = round(max(float(pr.get("hi") or -99), (px / pr["px"] - 1) * 100), 3)   # 보는 동안 최고·최저 (%)
+            pr["lo"] = round(min(float(pr.get("lo") or 99), (px / pr["px"] - 1) * 100), 3)
         px = px or (float(pr.get("last") or 0) if over else 0)
         if px:
             r = (px / pr["px"] - 1) * 100
@@ -372,7 +374,8 @@ def _probe_tick(d: dict, market: str, quotes: dict, minutes, day: str, now: floa
             continue
         if all(a["id"] in pr["res"] for a in people):
             d.setdefault("graded", []).append({"sym": pr["sym"], "day": pr["day"], "t": _now(), "keys": pr["keys"],
-                                               "votes": pr["votes"], "res": pr["res"],
+                                               "votes": pr["votes"], "res": pr["res"], "feat": pr.get("feat") or {}, "sit": pr.get("sit", ""),
+                                               "hi": pr.get("hi"), "lo": pr.get("lo"),
                                                "spike_min": pr.get("spike_min"), "chg": pr.get("chg")})
             done += 1
         else:
@@ -618,7 +621,9 @@ def _decide(c: dict, market: str, sym: str, cd: dict, price: float, day: str, ai
             # 🧮 채점 시작: 물어본 AI 는 찬반, 걸러진 AI 는 None (구간 성적엔 '샀다면' 으로 들어감)
             votes = {a["id"]: (a["id"] in yes) if a["id"] in ids_asked else None for a in d["alive"]}
             votes["ctrl"] = ctrl_buy
-            d.setdefault("probes", []).append({"sym": sym, "px": price, "t": time.time(), "day": day, "keys": keys, "votes": votes, "res": {}, **ent})
+            feat = {k: v for k, v in (cd.get("features") or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}   # 🎓 학생 AI 학습용 특징
+            d.setdefault("probes", []).append({"sym": sym, "px": price, "t": time.time(), "day": day, "keys": keys, "votes": votes, "res": {},
+                                               "feat": feat, "sit": sit, **ent})
             if skipped:
                 sv = d.setdefault("saved", {})
                 if sv.get("day") != day:
@@ -675,6 +680,19 @@ def live_vote(market: str, day: str, sym: str, c: dict | None = None) -> tuple[s
     if f"{market}:{sym}" in _pending:
         return "pending", None
     d = load(market)
+    try:   # 🎓 학생 AI 가 검증을 통과했으면 실전 판단은 학생이 (선생 찬반 + 특징으로)
+        from . import student
+        pr = next((p for p in reversed(d.get("probes") or []) if p.get("sym") == sym and p.get("day") == day), None)
+        sd = student.decide(market, (pr or {}).get("feat") or {}, (pr or {}).get("votes") or {}) if pr else None
+        if sd is not None:
+            if not sd["buy"]:
+                return "no", {"student": sd}
+            return "yes", {"id": "student", "name": "🎓 학생 AI", "rank": 1, "size": sd["size"], "sit": _situation_now(c, market),
+                           "with": [f"확률 {sd['p'] * 100:.0f}% · 기대 {sd['ev']:+.2f}%" + (f" · {sd['why']}" if sd.get("why") else "")]}
+        if pr is None and (day in (d.get("votes") or {})) and sym in (d.get("votes") or {}).get(day, {}) and student.load(market).get("usable"):
+            return "no", None   # 학생이 맡았는데 특징 기록이 없는 후보 → 실전 안 감 (가상은 그대로)
+    except Exception:
+        pass
     live = d.get("live") or []
     if not live:
         return "no", None

@@ -118,6 +118,7 @@ DEFAULTS = {
     "coin_on": True,               # 🪙 코인 가상 매매 (코인원 공개 시세 · 키·주문 없음 · 24시간 · 전략 8개 비교)
     "coin_min_value": 300000000,   #    하루 거래대금 이 원 이상 코인만
     "coin_fee_event_pct": 0.0,     #    🎁 이벤트 수수료(%) — 화면에 '이벤트였다면' 성적으로만 같이 보여 줌 (판단은 기본 수수료로 · 코인원 API 0% 이벤트 2026-12-02부터 30일)
+    "micro_feats": True,           # 🔬 급등 후보의 거래량 흐름·호가·체결 강도·상한가/VI 거리 기록 (학생 AI·복기용)
     "coin_live": False,            #    💰 코인 실전 (🪙 화면에서만 켬 · 채팅 불가 · 증명된 가상 전략을 따라 삼)
     "coin_live_budget_krw": 0,     #       코인 실전에 쓸 최대 원 (0 = 계좌 원화 전부 · 현금만, 빌려서 안 삼)
     "coin_live_strat": "auto",     #       따라 할 전략 (auto = 🤖 알아서 · 아니면 전략 ID)
@@ -2002,6 +2003,13 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 cands[k]["spread_pct"] = extras.spread_pct(k)
             except Exception:
                 pass
+        if c.get("micro_feats", True):   # 🔬 거래량 흐름·호가 잔량·체결 강도·상한가·VI 거리 (상위 급등 후보만 · 15초 보관)
+            from . import micro
+            for k in [k for k in picked if k not in pos and cands[k].get("style") == "surge"][:6]:
+                try:
+                    cands[k]["features"].update(micro.snapshot(k, market, session_min=minutes))
+                except Exception:
+                    pass
     if cands:
         with _lock:
             s2 = state(); s2["cands"] = {k: {"style": v["style"], "reason": v["reason"], "ev": v["est"]["ev"], "p": v["est"]["p"]} for k, v in cands.items()}; _save(s2)
@@ -2821,6 +2829,18 @@ def _review_job(day: str, c: dict, mode_key: str) -> None:
             event("판단 점검", m_s)
     except Exception as e:
         event("오류", f"자체 모델 학습 실패: {type(e).__name__}: {e}")
+    try:   # 🎓 학생 AI 학습 (선생 찬반 + 특징 · 검증 통과하면 실전 판단 맡음)
+        from . import student
+        m_st = student.train(c["market"])
+        if m_st:
+            event("판단 점검", m_st)
+            try:
+                from . import notify
+                notify.send(("🇺🇸 " if c["market"] == "US" else "🇰🇷 ") + m_st[:300])
+            except Exception:
+                pass
+    except Exception as e:
+        event("오류", f"학생 AI 학습 실패: {type(e).__name__}: {e}")
     try:   # 📊 성적 요약 (% 만) → GitHub 로 올라가서 Claude 가 매일 확인·개선 (판단 점검 뒤에 다시 한 번 씀)
         if config().get("perf_report", True):
             from . import perfreport
@@ -3316,7 +3336,7 @@ LABELS = {"live_quality": "실전은 강한 신호만", "live_quality_change": "
           "time_stop_up_pct": "시간 손절 최소 상승(%)", "stop_slip_pct": "손절 매도 지정가 여유(%)", "stop_resell_sec": "매도 재주문(초)",
           "surge_min_change_regular": "정규장 급등 최소 상승률(%)", "surge_buy_cutoff_min": "급등주 매수 마감(분)", "open_weak_skip": "초반 약세장 건너뛰기", "open_weak_min": "초반 기준(분)", "open_weak_idx_pct": "초반 지수 -%면 안 삼","regime_on": "시장 분위기 필터", "regime_half_pct": "지수 -%면 급등주 절반", "regime_stop_pct": "지수 -%면 급등주 안 삼",
           "tod_filter": "지는 시간대 피하기", "max_per_sector": "같은 업종 최대 보유", "backup_on": "매일 백업", "weekly_report": "주간 성적표",
-          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "paper_learn": "가상은 기대 마이너스여도 배우려고 삼", "perf_report": "성적 요약(%만) GitHub 에 올리기", "coin_on": "코인 가상 매매", "coin_min_value": "코인 최소 하루 거래대금(원)", "coin_fee_pct": "코인 수수료(%)", "coin_fee_event_pct": "코인 이벤트 수수료(%)", "coin_fee_auto": "코인 수수료 자동(내 계좌 기준)", "coin_live": "코인 실전", "coin_live_budget_krw": "코인 실전 예산(원)", "coin_live_strat": "코인 실전 따라 할 전략", "coin_live_max_loss_pct": "코인 실전 하루 손해 한도(%)", "coin_exit_sec": "코인 보유 정리 확인(초)", "coin_scan_sec": "코인 새 후보 확인(초)", "hist_samples": "기대 수익에 과거 시장 표본 쓰기", "relook": "관문에 걸리면 한 번 더 판단", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
+          "tomorrow_plan": "내일 계획 알림", "weekend_study": "주말 공부", "improve_effect_check": "자동 개선 효과 확인", "lane_swing_mode": "1호 일반(스윙) AI 모드", "lane_surge_mode": "2호 급등주 AI 모드", "lane_share_surge": "2호 예산 몫(%)", "lane_auto_share": "예산 몫 자동 조정", "lane_auto_live": "2호 가상→실전 자동", "lane_cross_review": "두 AI 교차 복기", "arena_on": "AI 리그", "claude_trading": "매매 판단에 Claude 쓰기 (끄면 자체 모델)", "swing_auto_off": "스윙 성적 나쁘면 자동으로 쉬기", "paper_learn": "가상은 기대 마이너스여도 배우려고 삼", "perf_report": "성적 요약(%만) GitHub 에 올리기", "coin_on": "코인 가상 매매", "coin_min_value": "코인 최소 하루 거래대금(원)", "coin_fee_pct": "코인 수수료(%)", "coin_fee_event_pct": "코인 이벤트 수수료(%)", "coin_fee_auto": "코인 수수료 자동(내 계좌 기준)", "coin_live": "코인 실전", "micro_feats": "급등 후보 세부 특징(호가·체결·거래량) 기록", "coin_live_budget_krw": "코인 실전 예산(원)", "coin_live_strat": "코인 실전 따라 할 전략", "coin_live_max_loss_pct": "코인 실전 하루 손해 한도(%)", "coin_exit_sec": "코인 보유 정리 확인(초)", "coin_scan_sec": "코인 새 후보 확인(초)", "hist_samples": "기대 수익에 과거 시장 표본 쓰기", "relook": "관문에 걸리면 한 번 더 판단", "arena_replay": "AI 리그 과거 장 복습", "arena_replay_per_day": "하루 과거 장 복습 후보 수", "arena_replay_market": "과거 장 복습에 시장 전체 급등일 포함", "arena_size": "AI 리그 참가자 수", "arena_ai_per_day": "AI 리그 하루 AI 판단 횟수 (0=제한 없음)", "arena_min_trades": "AI 리그 실전 자격 최소 거래", "arena_promote": "AI 리그 1등 전략 참고", "arena_live": "AI 리그 상위 AI 실전 매수", "arena_live_n": "AI 리그 실전 자격 인원", "arena_live_pct": "AI 리그 실전 예산 몫(%)", "arena_ctrl_margin": "AI 리그 대조군보다 나아야 할 폭(%p)", "arena_half_life_days": "AI 리그 성적 반감 일수", "arena_voice": "리그 AI 의견 바로 채팅으로", "arena_voice_every": "의견 물어볼 거래 간격(건)", "arena_voice_per_day": "하루 최대 의견 수", "notes_council": "노트 정리 회의", "daily_digest": "제안 현황 하루 요약","no_rebuy_after_loss": "손해 본 종목 재진입 금지", "no_rebuy_swing_days": "스윙 재진입 금지 일수", "explore_per_day": "하루 탐색 매수 횟수", "ai_take_profit": "AI 익절 (off/test/on)", "ai_tp_guard_peak": "AI 익절 안전장치 최고 수익(%)", "ai_tp_guard_floor": "AI 익절 안전장치 바닥(%)", "news_unknown_ratio": "이유 모를 때 금액 배수", "focus_max_pct": "확신 집중 최대 비중(%)", "focus_min_samples": "확신 집중 최소 표본(건)", "focus_min_ev_pct": "확신 집중 최소 기대 수익(%)", "monthly_target_pct": "한 달 목표(%)", "pick_count": "동시 보유 종목 수", "max_total_krw": "총 투자 한도(원)",
           "max_order_krw": "한 번 주문 최대(원)", "max_position_krw": "종목당 최대(원)", "max_orders_per_day": "하루 매수 횟수",
           "max_daily_loss_pct": "하루 손실 한도(예산 %)", "max_daily_loss_krw": "하루 손실 한도(원)", "stop_loss_pct": "손절(%)",
           "take_profit_pct": "남은 물량 익절(%)", "partial_tp_pct": "나눠 팔기 수익률(%)", "partial_tp_ratio": "나눠 팔기 비율",
@@ -3416,7 +3436,7 @@ def _engine_one() -> str:
         except Exception:
             pass
         try:
-            sm_ = selfmodel.text(c["market"])
+            sm_ = _sm_text(c["market"])
             if sm_:
                 lines.append(sm_)
         except Exception:
@@ -3821,10 +3841,16 @@ def _coin_ov() -> dict:
 
 
 def _sm_text(market: str) -> str:
-    try:
-        return selfmodel.text(market)
-    except Exception:
-        return ""
+    from . import student
+    out = []
+    for fn in (lambda: selfmodel.text(market), lambda: student.text(market)):
+        try:
+            t_ = fn()
+            if t_:
+                out.append(t_)
+        except Exception:
+            pass
+    return "\n".join(out)
 
 
 def _edge_text(market: str) -> str:

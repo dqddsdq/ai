@@ -91,6 +91,12 @@ def build(market: str) -> dict:
     sm = selfmodel.load(market)
     rep["selfmodel"] = {k: sm.get(k) for k in ("usable", "n", "why", "folds_ok", "picked_n", "picked_avg", "all_avg", "t")}
     try:
+        from . import student
+        sd_ = student.load(market)
+        rep["student"] = {k: sd_.get(k) for k in ("usable", "n", "why", "folds_ok", "picked_n", "picked_avg", "all_avg", "skip_avg", "cur_avg", "cur_n", "top", "t")}
+    except Exception:
+        rep["student"] = {}
+    try:
         from . import arena
         rep["arena"] = [{k: r.get(k) for k in ("name", "live", "n", "avg", "wavg", "win", "m30", "m30_n", "edge", "ctrl")}
                         for r in arena.board(market, c)]

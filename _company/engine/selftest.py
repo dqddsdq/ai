@@ -980,6 +980,54 @@ def 코인_시간손절_눌림_체결보정():
 
 
 @case
+def 학생AI_패턴은_배우고_무작위는_안씀():
+    import random as _r
+    from . import student
+    def make(seed, signal):
+        rnd = _r.Random(seed)
+        rows = []
+        for i in range(600):
+            good = rnd.random() < 0.5
+            a_yes = (good if rnd.random() < 0.8 else not good) if signal else rnd.random() < 0.5
+            bs = (0.65 if good else 0.4) + rnd.uniform(-0.1, 0.1) if signal else rnd.uniform(0.3, 0.7)
+            r = (rnd.uniform(0.5, 4) if good else rnd.uniform(-3, -0.3)) if signal else rnd.uniform(-3, 3)
+            rows.append({"k": f"2026-11-{i:04d}", "day": "2026-11-01", "feat": {"change": rnd.uniform(5, 30), "ratio": rnd.uniform(1, 10), "m_buy_share": bs},
+                         "votes": {"aA": a_yes, "aB": rnd.random() < 0.5, "ctrl": False}, "r": r, "res": {}, "sit": ""})
+        return rows
+    o = (student.load, student.store.save, student.ingest)
+    box = {}
+    try:
+        student.ingest = lambda m: 0
+        student.store.save = lambda f, d: box.update(d=d)
+        for sig, want in ((True, True), (False, False)):
+            box.clear()
+            rows = make(7, sig)
+            student.load = lambda m, rows=rows: dict(box.get("d") or {"rows": rows, "seen": []})
+            student.train("KR", live_ids=["aB"])
+            got = box["d"]
+            assert bool(got.get("usable")) == want, (sig, got.get("why"))
+        sd = student.decide("KR", {"change": 10, "ratio": 3, "m_buy_share": 0.7}, {"aA": False, "aB": True})   # 마지막 학습 = 무작위 → None
+        assert sd is None, "검증 못 넘은 학생은 판단 안 함"
+    finally:
+        student.load, student.store.save, student.ingest = o
+
+
+@case
+def 세부특징_호가_체결_거래량():
+    from . import micro
+    ob = {"bids": [{"price": 99, "quantity": 10}, {"price": 98, "quantity": 100}, {"price": 97, "quantity": 10}],
+          "asks": [{"price": 101, "quantity": 5}, {"price": 102, "quantity": 5}, {"price": 103, "quantity": 5}]}
+    b = micro.book(ob)
+    assert b["m_ob_imb"] > 0.8 and b["m_wall_down"] == -2.0 and b["m_wall_up"] is None and abs(b["m_spread"] - 2.02) < 0.01, b
+    t = micro.trades([{"side": "BUY", "quantity": 30}, {"side": "SELL", "quantity": 10}])
+    assert t["m_buy_share"] == 0.75, t
+    assert micro.book({}) == {} and micro.trades([]) == {} and micro.trades({"x": 1}) == {}, "모르는 형식이면 빈 값"
+    bars = [{"t": i * 60, "c": 100 + i * 0.1, "v": 100.0 if i < 55 else 500.0} for i in range(60)]
+    v = micro.volume(bars, 30)
+    assert v["m_v5x"] > 4 and v["m_vtrend"] == 5.0 and v["m_halts30"] == 0, v
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)
