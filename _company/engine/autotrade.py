@@ -2496,6 +2496,24 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 feat["why_buy"] = f"현재가 {price:g} | 규칙: {reason[:60]}" + (f" | 기대값 {float(est['ev']):+.2f}%" if est and isinstance(est.get("ev"), (int, float)) else "")
             feat["entry_filters"] = flt_txt   # 🧾 필터 적용 기록 (복기용)
             feat["why_buy"] = f"{feat.get('why_buy') or ''} | 필터: {flt_txt}"
+            if style == "surge":   # 📚 진입 시점 호가 (그림자 비교·검증 기록용 · 판단 끝난 뒤라 매수엔 영향 없음)
+                try:
+                    bk_ = extras.book_depth(sym)
+                except Exception:
+                    bk_ = None
+                if bk_:
+                    feat["ob_ratio"] = bk_["ratio"]   # 매수 잔량 / 매도 잔량
+                    ob_txt = f"매수/매도 잔량 {bk_['ratio']:.2f}배"
+                    if bk_.get("top_imb") is not None:
+                        k_ = fx if market == "US" else 1.0   # 원 환산
+                        feat["ob_top_imb"] = bk_["top_imb"]   # 상위 5호가 매수 금액 비중 (0~1)
+                        feat["ob_top_bid_krw"] = round(bk_["top_bid"] * k_)
+                        feat["ob_top_ask_krw"] = round(bk_["top_ask"] * k_)
+                        ob_txt += (f" · 상위5 매수 비중 {bk_['top_imb'] * 100:.0f}% · 두께 매수 {_amt_txt(feat['ob_top_bid_krw'])}"
+                                   f"/매도 {_amt_txt(feat['ob_top_ask_krw'])}")
+                else:
+                    ob_txt = "못 받음"
+                feat["why_buy"] = f"{feat['why_buy']} | 호가: {ob_txt}"
             try:   # 📊 진입 시점 거래량 배수·시장 국면 태그 (구간별 성적 비교용 · 매수엔 영향 없음)
                 vm = next((float(feat[k_]) for k_ in ("ratio", "vol_ratio") if isinstance(feat.get(k_), (int, float))
                            and not isinstance(feat.get(k_), bool)), None)
@@ -3468,11 +3486,19 @@ def _engine_one() -> str:
     return "\n".join(lines)
 
 
+def _amt_txt(won: float) -> str:
+    """원 금액 짧게 (억·만)"""
+    return f"{won / 1e8:.1f}억" if won >= 1e8 else f"{won / 1e4:,.0f}만"
+
+
 def _entry_text(f: dict) -> str:
     """일지의 '살 때 조건' 문구 (스윙/단타 따로, 값 없으면 '-')"""
     def v(k, fmt="{:g}"):
         return fmt.format(f[k]) if isinstance(f.get(k), (int, float)) else "-"
     vt = f" · 거래량 추세 {f['vtrend']}({v('vtrend_r')}배)" if f.get("vtrend") else ""   # 📈 진입 시점 거래량 추세
+    if isinstance(f.get("ob_ratio"), (int, float)):   # 📚 진입 시점 호가 (그림자 비교용 기록)
+        vt += f" · 호가 매수/매도 {f['ob_ratio']:.2f}배" + (f" 상위5 매수 {f['ob_top_imb'] * 100:.0f}%"
+                                                         if isinstance(f.get("ob_top_imb"), (int, float)) else "")
     if f.get("style") == "swing":
         val = f"{f['value20'] / 1e8:,.0f}억원" if isinstance(f.get("value20"), (int, float)) else "-"
         return (f"살 때 [스윙] 20일 {v('r20', '{:+.1f}')}% · 60일 {v('r60', '{:+.1f}')}% · RSI {v('rsi', '{:.0f}')} · 거래대금 {val}/일"

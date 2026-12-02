@@ -203,6 +203,27 @@ def _book_sum(ob: dict, side: str) -> tuple[float | None, int]:
     return None, 0
 
 
+def _book_top(ob: dict, side: str, n: int = 5) -> float | None:
+    """상위 n호가 금액 합 (가격×잔량 · 현지 통화) · 단계별 칸이 없으면 None"""
+    for k in _SIDE_KEYS[side]:
+        lv = ob.get(k)
+        if not isinstance(lv, list) or not lv:
+            continue
+        tot, got = 0.0, 0
+        for x in lv[:n]:
+            if not isinstance(x, dict):
+                continue
+            try:
+                p = float(next(x[pk] for pk in ("price", "p") if x.get(pk) is not None))
+                q = float(next(x[qk] for qk in _QTY_KEYS if x.get(qk) is not None))
+            except (StopIteration, TypeError, ValueError):
+                continue
+            tot += p * q; got += 1
+        if got:
+            return tot
+    return None
+
+
 def book_depth(sym: str) -> dict | None:
     """📚 매수·매도 잔량 합 (그림자 검증 전용 · 조회는 spread_pct 와 같은 toss 조회 함수 · 20초 보관).
     형식을 모르거나 실패하면 None · 받을 수 있는지는 book_probe() 에 기록"""
@@ -224,6 +245,9 @@ def book_depth(sym: str) -> dict | None:
             _mem[("ob_probe",)] = (time.time(), {"ok": False, "t": _now(), "sym": sym, "why": "잔량 칸을 못 찾음", "keys": keys})
             return None
         r = {"bid": bid, "ask": ask, "ratio": round(bid / ask, 3), "levels": max(nb, na)}
+        tb, ta = _book_top(ob, "bid"), _book_top(ob, "ask")   # 📚 상위 5호가 두께 (기록용)
+        if tb and ta:
+            r.update({"top_bid": round(tb, 2), "top_ask": round(ta, 2), "top_imb": round(tb / (tb + ta), 3)})
         _mem[("ob_probe",)] = (time.time(), {"ok": True, "t": _now(), "sym": sym, "why": "잔량 받음", "keys": keys, **r})
         return r
     return _cached(("ob", sym), 20, fn)
