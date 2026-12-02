@@ -1,0 +1,250 @@
+{
+ "market": "COIN",
+ "generated": "2026-12-02 15:35 KST",
+ "paper_only": true,
+ "strats": [
+  {
+   "id": "O2",
+   "name": "호가 불균형 강하게",
+   "rule": "익절 1.2% · 손절 0.8% · 최대 30분",
+   "n": 16,
+   "avg": -0.22,
+   "avg_ev": -0.18,
+   "win": 25,
+   "front": -0.16,
+   "back": -0.28,
+   "sum": -1.17,
+   "edge": 0.07,
+   "held": 0
+  },
+  {
+   "id": "O1",
+   "name": "호가 불균형",
+   "rule": "익절 0.8% · 손절 0.5% · 최대 20분",
+   "n": 38,
+   "avg": -0.23,
+   "avg_ev": -0.19,
+   "win": 13,
+   "front": -0.18,
+   "back": -0.28,
+   "sum": -2.9,
+   "edge": 0.06,
+   "held": 0
+  },
+  {
+   "id": "R1",
+   "name": "🎲 잦은 매매 대조군",
+   "rule": "익절 0.6% · 손절 0.5% · 최대 15분",
+   "n": 74,
+   "avg": -0.29,
+   "avg_ev": -0.25,
+   "win": 4,
+   "front": -0.24,
+   "back": -0.34,
+   "sum": -7.17,
+   "edge": null,
+   "held": 1
+  },
+  {
+   "id": "S2",
+   "name": "잦은 매매 +0.6%",
+   "rule": "익절 0.6% · 손절 0.5% · 최대 15분",
+   "n": 11,
+   "avg": -0.35,
+   "avg_ev": -0.31,
+   "win": 0,
+   "front": -0.26,
+   "back": -0.42,
+   "sum": -1.27,
+   "edge": -0.06,
+   "held": 0
+  },
+  {
+   "id": "S1",
+   "name": "잦은 매매 +0.4%",
+   "rule": "익절 0.4% · 손절 0.4% · 최대 10분",
+   "n": 12,
+   "avg": -0.4,
+   "avg_ev": -0.36,
+   "win": 0,
+   "front": -0.34,
+   "back": -0.46,
+   "sum": -1.6,
+   "edge": -0.11,
+   "held": 0
+  },
+  {
+   "id": "R0",
+   "name": "🎲 무작위 대조군",
+   "rule": "익절 3% · 손절 2% · 최대 60분",
+   "n": 30,
+   "avg": -0.41,
+   "avg_ev": -0.37,
+   "win": 13,
+   "front": -0.51,
+   "back": -0.3,
+   "sum": -4.06,
+   "edge": null,
+   "held": 3
+  },
+  {
+   "id": "S3",
+   "name": "잦은 매매 +0.8%",
+   "rule": "익절 0.8% · 손절 0.6% · 최대 20분",
+   "n": 3,
+   "avg": -0.51,
+   "avg_ev": -0.47,
+   "win": 0,
+   "front": -0.22,
+   "back": -0.66,
+   "sum": -0.51,
+   "edge": null,
+   "held": 0
+  },
+  {
+   "id": "S4",
+   "name": "잦은 매매 +1.0%",
+   "rule": "익절 1% · 손절 0.8% · 최대 30분",
+   "n": 3,
+   "avg": -0.61,
+   "avg_ev": -0.57,
+   "win": 0,
+   "front": -0.09,
+   "back": -0.88,
+   "sum": -0.61,
+   "edge": null,
+   "held": 0
+  },
+  {
+   "id": "M3",
+   "name": "짧게 치고 빠지기",
+   "rule": "익절 2% · 손절 1.5% · 최대 20분",
+   "n": 2,
+   "avg": -1.24,
+   "avg_ev": -1.2,
+   "win": 0,
+   "front": -1.22,
+   "back": -1.27,
+   "sum": -0.83,
+   "edge": null,
+   "held": 0
+  },
+  {
+   "id": "M1",
+   "name": "모멘텀 기본",
+   "rule": "익절 3% · 손절 2% · 최대 60분",
+   "n": 0,
+   "avg": null,
+   "avg_ev": null,
+   "win": null,
+   "front": null,
+   "back": null,
+   "sum": null,
+   "edge": null,
+   "held": 1
+  },
+  {
+   "id": "M2",
+   "name": "모멘텀 강하게",
+   "rule": "익절 5% · 손절 3% · 최대 90분",
+   "n": 0,
+   "avg": null,
+   "avg_ev": null,
+   "win": null,
+   "front": null,
+   "back": null,
+   "sum": null,
+   "edge": null,
+   "held": 0
+  },
+  {
+   "id": "M4",
+   "name": "큰 폭발만",
+   "rule": "익절 8% · 손절 4% · 최대 180분",
+   "n": 0,
+   "avg": null,
+   "avg_ev": null,
+   "win": null,
+   "front": null,
+   "back": null,
+   "sum": null,
+   "edge": null,
+   "held": 0
+  },
+  {
+   "id": "P1",
+   "name": "눌림 반등",
+   "rule": "익절 3% · 손절 2% · 최대 60분",
+   "n": 0,
+   "avg": null,
+   "avg_ev": null,
+   "win": null,
+   "front": null,
+   "back": null,
+   "sum": null,
+   "edge": null,
+   "held": 0
+  },
+  {
+   "id": "P2",
+   "name": "큰 상승 뒤 눌림",
+   "rule": "익절 5% · 손절 3% · 최대 120분",
+   "n": 0,
+   "avg": null,
+   "avg_ev": null,
+   "win": null,
+   "front": null,
+   "back": null,
+   "sum": null,
+   "edge": null,
+   "held": 0
+  },
+  {
+   "id": "B1",
+   "name": "대형 코인 추세",
+   "rule": "익절 2% · 손절 1.5% · 최대 120분",
+   "n": 0,
+   "avg": null,
+   "avg_ev": null,
+   "win": null,
+   "front": null,
+   "back": null,
+   "sum": null,
+   "edge": null,
+   "held": 0
+  }
+ ],
+ "by_exit": {
+  "시간 손절": {
+   "n": 149,
+   "avg": -0.24
+  },
+  "손절": {
+   "n": 37,
+   "avg": -0.7
+  },
+  "최대 보유": {
+   "n": 2,
+   "avg": -0.0
+  },
+  "익절": {
+   "n": 1,
+   "avg": 0.84
+  }
+ },
+ "live": {
+  "n": 13,
+  "avg": -0.04,
+  "win": 46,
+  "by_exit": {
+   "시간 손절": {
+    "n": 12,
+    "avg": 0.0
+   },
+   "손절": {
+    "n": 1,
+    "avg": -0.54
+   }
+  }
+ }
+}
