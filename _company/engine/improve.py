@@ -34,12 +34,12 @@ EDITABLE_DIRS = ("engine", "_agents", "_shared")
 #   계좌: toss.py(주문 생성·취소만·미수 차단·사장님 주식 보호) · autotrade.json(실전 모드 설정) · notify.py(폰으로 계좌 조작)
 #   지키는 장치: improve.py(이 목록·적용 절차) · selftest.py(계좌 규칙 검사) · guard.py(자동 되돌리기) · __init__/__main__(검사 우회 방지)
 PROTECTED = {".env", "engine/tools.py", "_shared/tools_catalog.json",
-             "engine/toss.py", "_shared/autotrade.json", "engine/notify.py",
+             "engine/toss.py", "engine/coinlive.py", "engine/coinone_ro.py", "_shared/autotrade.json", "engine/notify.py",
              "engine/improve.py", "engine/selftest.py", "engine/guard.py", "engine/gitsync.py", "engine/__init__.py", "engine/__main__.py",
              "_shared/improvements.json", "_shared/tool_requests.json"}
 # ⚠️ 고칠 수 있지만 조심할 매매 코드: 사장님 승인 + 자체 점검(돈 이동·실전 켜기·미수·정지 규칙) 통과해야 적용
 TRADING = {"engine/autotrade.py", "engine/tradelearn.py", "engine/picker.py", "engine/shadow.py", "engine/backtest.py", "engine/news.py",
-           "engine/chart.py", "engine/dart.py"}
+           "engine/chart.py", "engine/dart.py", "engine/coin.py"}
 SKIP = {"__pycache__", "archive"}
 RUNTIME = {"_shared/improvements.json", "_shared/tool_requests.json", "_shared/autotrade.json"}   # 실행 중 계속 바뀌는 기록 파일 (복사·비교 안 함)
 TEXT_EXT = {".py", ".md", ".json", ".html", ".txt", ".js", ".css"}
