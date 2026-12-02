@@ -1615,7 +1615,7 @@ async function renderCoin(fillForm = true) {
   else if (R.exit_ago == null || R.exit_ago > 30) diag.push("⚠️ 시세 확인이 " + (R.exit_ago == null ? "아직 한 번도" : R.exit_ago + "초째") + " 안 됨 (인터넷·코인원 접속 확인)");
   if (R.err) diag.push("⚠️ 엔진 오류: " + R.err);
   if (L.on === false) diag.push("⚪ 실전이 꺼져 있어요 — 아래 '코인 실전 켜기' 체크 → 저장");
-  if (L.keys === false) diag.push("🔑 코인원 키가 없어요 — 🧰 도구 화면에 액세스 토큰·시크릿 키");
+  diag.push(L.keys === false ? "🔑 코인원 키: ❌ 없음 — 🧰 도구 화면에서 '코인원 Open API · 액세스 토큰'과 '시크릿 키' 둘 다 넣어야 실전을 켤 수 있어요" : "🔑 코인원 키: ✅ 있음");
   if (G.err) diag.push("⚠️ 실전 오류: " + G.err + " (키 권한: 잔고 조회·주문 조회·주문 · IP 제한이면 이 PC IP 넣었는지)");
   if (G.skip) diag.push("⏭️ 마지막으로 안 산 이유: " + G.skip);
   diag.push(G.signal ? "📡 마지막 가상 매수 신호: " + G.signal + (G.buy ? " · 💰 마지막 실전 매수: " + G.buy : "") : "📡 앱 켠 뒤 아직 가상 매수 신호 없음 (조건 맞는 코인 나올 때까지 기다리는 중 — 보통 몇 분~수십 분)");
@@ -1642,7 +1642,8 @@ $("#coin-live-save").onclick = async () => {
   if (on && !confirm("코인 실전을 켤까요? 실제 돈으로 사고팔아요 (" + (+$("#c-coin_live_budget_krw").value ? $("#c-coin_live_budget_krw").value + "원 안에서만" : "계좌 원화 전부") + " · 손해 날 수 있어요)")) return;
   const r = await api("/api/coin/config", { coin_live: on, coin_live_budget_krw: $("#c-coin_live_budget_krw").value,
     coin_live_strat: $("#c-coin_live_strat").value, coin_live_max_loss_pct: $("#c-coin_live_max_loss_pct").value });
-  $("#coin-live-out").textContent = r.ok === false ? "⚠️ " + (r.message || "저장 실패") : "저장했어요";
+  $("#coin-live-out").textContent = r.ok === false ? "⚠️ " + (r.message || "저장 실패") : (on ? "저장했어요 — 실전 켜짐" : "저장했어요");
+  if (r.ok === false) alert("실전 설정이 저장 안 됐어요\n\n" + (r.message || "저장 실패"));
   renderCoin(true);
 };
 $("#coin-save").onclick = async () => {
