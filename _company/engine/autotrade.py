@@ -397,7 +397,15 @@ def note_user_mode(mode: str) -> None:
         _save(s)
 
 
+_cfg_lock = threading.RLock()   # 설정 저장은 한 번에 하나 (자동 조정과 화면 저장이 겹쳐서 한쪽이 지워지지 않게 — 예: 코인 실전 켜기가 되돌아감)
+
+
 def save_config(new: dict, _by_auto: bool = False, _revert: bool = False) -> dict:
+    with _cfg_lock:
+        return _save_config(new, _by_auto, _revert)
+
+
+def _save_config(new: dict, _by_auto: bool = False, _revert: bool = False) -> dict:
     c, errors = config(), []
     if _by_auto and not _revert:   # 🧮 자동 규칙 변경은 하루 1번 (안전·배분은 예외)
         ok_g, why_g = extras.rule_gate([k for k in new if c.get(k) != new[k]])
@@ -2798,11 +2806,12 @@ def _halt_today(why: str) -> dict:
 
 def emergency_stop() -> dict:
     """긴급 정지: 꺼짐 + 자동매매가 낸 미체결 주문 전부 취소 (보유 주식은 그대로 — 팔지 않음)."""
-    c = config(); was = c["mode"]
-    c["mode"] = "off"
-    c["coin_live"] = False   # 💰🪙 코인 실전도 새로 안 삼 (이미 산 건 규칙대로 정리)
-    c.pop("market", None)
-    store.save(CONFIG, c)
+    with _cfg_lock:
+        c = config(); was = c["mode"]
+        c["mode"] = "off"
+        c["coin_live"] = False   # 💰🪙 코인 실전도 새로 안 삼 (이미 산 건 규칙대로 정리)
+        c.pop("market", None)
+        store.save(CONFIG, c)
     canceled, errors = 0, []
     if was == "live" and toss.enabled():
         mine: set[str] = set()
