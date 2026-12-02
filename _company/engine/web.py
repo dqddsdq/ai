@@ -154,6 +154,7 @@ class _Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+COIN_API_VER = 5   # 🪙 화면(index.html)과 맞춰 봄 — 다르면 '앱이 옛 코드로 도는 중' 경고
 COIN_KEYS = ("coin_on", "coin_min_value", "coin_fee_pct", "coin_fee_event_pct", "coin_fee_auto", "coin_exit_sec", "coin_scan_sec",
              "coin_live", "coin_live_budget_krw", "coin_live_strat", "coin_live_max_loss_pct")
 
@@ -355,7 +356,8 @@ class Handler(BaseHTTPRequestHandler):
                     acct = coinone_ro.account(coin._cache.get("tickers") or {})
                 except Exception as e:
                     acct = {"keys": True, "msg": f"조회 실패: {type(e).__name__}"}
-                return self._json({**coin.detail(), "config": {k: c.get(k) for k in COIN_KEYS}, "fee": coin.fee_info(c), "account": acct, "live": live_})
+                return self._json({**coin.detail(), "config": {k: c.get(k) for k in COIN_KEYS}, "fee": coin.fee_info(c), "account": acct, "live": live_,
+                                   "api_ver": COIN_API_VER, "sync": _sync_status()})
             except Exception as e:
                 return self._json({"rows": [], "error": f"{type(e).__name__}: {e}"})
         if path == "/api/ai-list":   # ☑️ 채팅 위 '대화 상대' 체크칸
@@ -895,6 +897,14 @@ def _wait_chats_done(max_sec: int = 900) -> None:
             log(f"🔄 답변 {len(busy)}개·코딩 {len(working)}개가 진행 중이라 끝나면 다시 켜요")
             told = True
         time.sleep(3)
+
+
+def _sync_status() -> dict:
+    try:
+        from . import gitsync
+        return {k: gitsync.STATUS.get(k) for k in ("last", "msg", "ok")}
+    except Exception:
+        return {}
 
 
 def _restart() -> None:

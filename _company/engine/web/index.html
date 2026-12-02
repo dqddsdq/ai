@@ -1611,6 +1611,8 @@ async function renderCoin(fillForm = true) {
     : `<span class="muted">${esc(a.msg || "")}</span>`;
   const L = d.live || {}, R = d.run || {}, G = L.diag || {};
   const diag = [];   // 🔎 왜 안 사나
+  if (d.api_ver !== 5) diag.push("❌ 화면은 새 코드인데 프로그램은 아직 예전 코드로 돌고 있어요 → 프로그램 창(검은 창)을 완전히 닫고 다시 켜 주세요 (그 전엔 실전 켜기가 저장 안 돼요)");
+  if (d.sync && d.sync.msg && d.sync.ok === false) diag.push("⚠️ 마지막 GitHub 받기: " + d.sync.msg + " (" + (d.sync.last || "") + ")");
   if (!R.thread) diag.push("❌ 코인 엔진이 안 돌고 있어요 — 🔄 동기화 뒤 앱을 다시 켜 주세요");
   else if (R.exit_ago == null || R.exit_ago > 30) diag.push("⚠️ 시세 확인이 " + (R.exit_ago == null ? "아직 한 번도" : R.exit_ago + "초째") + " 안 됨 (인터넷·코인원 접속 확인)");
   if (R.err) diag.push("⚠️ 엔진 오류: " + R.err);
@@ -1644,6 +1646,7 @@ $("#coin-live-save").onclick = async () => {
     coin_live_strat: $("#c-coin_live_strat").value, coin_live_max_loss_pct: $("#c-coin_live_max_loss_pct").value });
   $("#coin-live-out").textContent = r.ok === false ? "⚠️ " + (r.message || "저장 실패") : (on ? "저장했어요 — 실전 켜짐" : "저장했어요");
   if (r.ok === false) alert("실전 설정이 저장 안 됐어요\n\n" + (r.message || "저장 실패"));
+  else if (on && r.config && !("coin_live" in r.config)) alert("프로그램이 아직 예전 코드로 돌고 있어서 실전 켜기가 저장 안 됐어요.\n\n프로그램 창(검은 창)을 완전히 닫고 다시 켠 뒤 한 번 더 저장해 주세요.");
   renderCoin(true);
 };
 $("#coin-save").onclick = async () => {
