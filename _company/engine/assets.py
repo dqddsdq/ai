@@ -111,12 +111,19 @@ def _coin() -> dict:
         return {"ok": False, "msg": f"코인원 조회 실패: {type(e).__name__}"}
 
 
+def _safe(fn, name: str) -> dict:
+    try:
+        return fn()
+    except Exception as e:   # 접속 끊김 등 — 화면이 멈추지 않게 이유만
+        return {"ok": False, "msg": f"{name} 조회 실패: {type(e).__name__}"}
+
+
 def overview(force: bool = False) -> dict:
     with _lock:
         hit = _mem.get("v")
         if hit and not force and time.time() - hit[0] < TTL:
             return hit[1]
-        t, c = _toss(), _coin()
+        t, c = _safe(_toss, "토스"), _safe(_coin, "코인원")
         parts = {"stock": t.get("stock") or 0, "cash": t.get("cash") or 0, "coin": c.get("total") or 0}
         out = {"toss": t, "coin": c, "parts": parts, "total": round(sum(parts.values())), "t": time.strftime("%H:%M:%S")}
         _mem["v"] = (time.time(), out)

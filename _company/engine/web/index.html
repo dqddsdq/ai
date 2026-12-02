@@ -2515,6 +2515,11 @@ async function renderAssets(force) {
   let d; try { d = await api("/api/assets" + (force === true ? "?force=1" : "")); } catch { return; }
   $("#as-remote").hidden = !d.remote;
   if (d.remote) return;
+  if (!d.toss && !d.coin) {   // 서버가 아직 옛 코드(앱 재시작 전)거나 오류
+    const why = d.error === "not found" ? "앱이 아직 옛 코드로 돌고 있어요 — 앱을 껐다 켜 주세요 (또는 '이 PC' → 동기화)" : "자산 조회 오류: " + (d.error || "알 수 없음");
+    $("#as-toss").innerHTML = $("#as-coin").innerHTML = `<div class="muted">⚠️ ${esc(why)}</div>`;
+    return;
+  }
   const T = d.toss || {}, C = d.coin || {}, P = d.parts || {};
   $("#as-total").innerHTML = `<span class="as-amt">${won(d.total)}</span>`;
   $("#as-sub").innerHTML = T.ok && T.pl != null ? `주식 평가손익 <span class="as-amt ${updn(T.pl)}">${T.pl > 0 ? "+" : ""}${won(T.pl)}</span> <span class="${updn(T.pl_rate)}">${sgn(T.pl_rate)}</span>` + (T.day_rate != null ? ` · 오늘 <span class="${updn(T.day_rate)}">${sgn(T.day_rate)}</span>` : "") : "";
