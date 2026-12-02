@@ -49,7 +49,7 @@ def _conflict() -> str:
 
 
 def status() -> dict:
-    git = bool(gs.git_exe())
+    git = bool(shutil.which("git"))
     on = gs.enabled() if git else False
     out = {"git": git, "connected": on, "os": platform.system(), "sync": dict(gs.STATUS), "conflict": _conflict() if git else "",
            "jobs": {k: {kk: vv for kk, vv in v.items() if kk != "thread"} for k, v in JOBS.items()}}
@@ -96,7 +96,7 @@ def _job(kind: str, fn) -> dict:
 # ---------- GitHub 연결 ----------
 
 def _connect(say) -> bool:
-    if not gs.git_exe():
+    if not shutil.which("git"):
         say("❌ Git 이 없어요. PowerShell 에서 winget install --id Git.Git -e  또는 git-scm.com 에서 설치한 뒤 다시 눌러 주세요")
         return False
     root = gs.ROOT
@@ -225,33 +225,7 @@ def _diag(say) -> bool:
     return rc == 0
 
 
-def _install_git(say) -> bool:
-    """윈도우 기본 설치 도구(winget)로 Git 설치 (무료 · 가입 없음)"""
-    if gs.git_exe():
-        say("✅ Git 이 이미 있어요: " + str(gs.git_exe()))
-        return True
-    if os.name != "nt" or not shutil.which("winget"):
-        say("❌ 자동 설치 도구(winget)가 없어요 — https://git-scm.com/download/win 에서 받아 설치해 주세요 (옵션은 기본값 그대로)")
-        return False
-    say("📦 Git 설치 중… (1~3분 · 관리자 확인 창이 뜨면 '예')")
-    p = subprocess.Popen(["winget", "install", "--id", "Git.Git", "-e", "--silent", "--accept-source-agreements", "--accept-package-agreements"],
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    for line in p.stdout:
-        line = line.strip().strip("\r-\\|/ ")
-        if len(line) > 3:
-            say("   " + line[:160])
-    p.wait()
-    if gs.git_exe():
-        say("✅ Git 설치 완료 — 이제 'GitHub 연결' 을 눌러 주세요")
-        return True
-    say("❌ 설치가 안 끝났어요 — https://git-scm.com/download/win 에서 직접 설치해 주세요")
-    return False
-
-
 def start(kind: str, restart=None) -> dict:
-    if kind == "git":
-        return _job(kind, _install_git)
     if kind == "connect":
         return _job(kind, _connect)
     if kind == "fix":
