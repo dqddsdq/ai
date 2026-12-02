@@ -1,6 +1,6 @@
-"""⏱️ 2호 급등주 1초 감시 — 가상(paper) 기록 전용.
+"""⏱️ 2호 급등주 1초 감시 — 신호 기록 + 신호 나면 매매 바퀴를 바로 깨움 (사고팔지는 매매 엔진이 판단 · 여기선 주문 안 함).
 
-1분 스캔(picker.surge_scan · early_breakout_scan)이 고른 상위 후보 최대 5개만
+⚡ 빠른 감지(fastscan)의 뜨거운 종목 + 1분 스캔(picker.surge_scan · early_breakout_scan)이 고른 상위 후보 최대 12개만
 - 1초마다 현재가 (여러 종목 한 번에 1건 조회)
 - 1초에 한 종목씩 돌아가며 1분봉(체결량) 조회 → 종목마다 약 5초 간격
 → 체결량이 갑자기 늘고 가격이 오르는 순간을 '초반 진입 신호'로 기록하고, 1·5·15분 뒤 결과를 붙임.
@@ -18,7 +18,7 @@ from datetime import datetime
 
 from . import picker, store, toss
 
-MAX_SYMS = 5            # 감시 종목 수 상한
+MAX_SYMS = 12           # 감시 종목 수 상한 (⚡ 빠른 감지에서 뜨거운 종목이 앞에)
 VOL_SPIKE = 3.0         # 거래량 급증: 직전 1분봉 평균의 3배 이상
 UP_10S = 0.2            # 최근 10초 +0.2% 이상 오름
 COOLDOWN = 600          # 같은 종목 신호는 10분에 한 번
@@ -46,6 +46,14 @@ def _targets(m: str) -> list[dict]:
     with at.in_market(m):
         s = at.state()
     out, seen = [], set()
+    try:   # ⚡ 빠른 감지에서 방금 뜨거워진 종목 먼저
+        from . import fastscan
+        for sym, h in sorted((fastscan.HOT.get(m) or {}).items(), key=lambda kv: -kv[1]["t"]):
+            if time.time() - h["t"] <= PICKS_FRESH:
+                seen.add(sym)
+                out.append({"symbol": sym, "price": h["px"], "change": h["chg"]})
+    except Exception:
+        pass
     for key in ("picks", "breakout"):
         r = s.get(key) or {}
         if r.get("day") != picker.session_date(m):
@@ -146,6 +154,11 @@ def _step(m: str) -> int:
         mm["open"].append(sg)
         mm["last_sig"][sym] = now
         mm["dirty"] = True
+        try:   # ⚡ 초반 진입 신호 → 매매 바퀴 바로 (살지는 매매 엔진·학생 AI 가 판단)
+            from . import fastscan
+            fastscan.wake(m, [sym])
+        except Exception:
+            pass
     if mm["dirty"]:
         _flush(m, done)
     return calls

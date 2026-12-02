@@ -1028,6 +1028,20 @@ def 세부특징_호가_체결_거래량():
 
 
 @case
+def 급등_빠른감지():
+    from . import fastscan
+    now = 1000.0
+    h = [(now - 30, 105.0), (now - 9, 105.2), (now, 106.0)]   # 10초 +0.76%
+    s_ = fastscan.detect(h, 100.0, 5.0, 30.0, now)
+    assert s_ and "10s" in s_["jump"] and s_["chg"] == 6.0, s_
+    assert fastscan.detect([(now - 30, 105.0), (now, 105.1)], 100.0, 5.0, 30.0, now) is None, "조용하면 신호 없음"
+    c_ = fastscan.detect([(now - 20, 104.8), (now, 105.1)], 100.0, 5.0, 30.0, now)
+    assert c_ and c_["crossed"], "급등 기준을 방금 넘으면 신호"
+    assert fastscan.detect([(now - 9, 129.0), (now, 131.0)], 100.0, 5.0, 30.0, now) is None, "너무 오른(상한 넘음) 건 제외"
+    assert fastscan.detect([(now - 9, 100.0), (now, 101.0)], 100.0, 5.0, 30.0, now) is None, "오늘 상승률이 기준 아래면 제외"
+
+
+@case
 def 스윙_매도_규칙():
     from . import autotrade as at
     c = _cfg(swing_stop_pct=6, swing_trail_pct=8, swing_max_days=20)

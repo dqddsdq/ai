@@ -284,6 +284,9 @@ def prepare_day(cfg: dict, log=print, workers: int = 6) -> dict:
     return b
 
 
+FAST: dict = {}   # ⚡ fastscan 이 3초마다 받은 현재가 {시장: (시각, {종목: 가격})} — 4초 안이면 다시 안 물어봄
+
+
 def surge_scan(cfg: dict, log=print, exclude: set[str] | None = None) -> dict:
     """지금 급등 중: 전일 대비 +N% 이상(너무 오른 건 제외) · 평소보다 거래량 폭증 · 1주 살 수 있는 가격 · 경고 없음."""
     market = cfg["market"]
@@ -301,7 +304,11 @@ def surge_scan(cfg: dict, log=print, exclude: set[str] | None = None) -> dict:
     cands = [s for s, r in rows.items() if s not in exclude and r["value20_krw"] >= cfg["min_trading_value_krw"] * 0.3
              and r["prev"] * (1 + lo / 100) <= max_price and r["prev"] * (1 + hi / 100) >= min_price]
     prices = {}
-    for chunk in _chunks(cands, 200):
+    import time as _t
+    ft, fp = FAST.get(market, (0, {}))
+    if _t.time() - ft < 4:   # ⚡ 방금 받은 값 그대로
+        prices = {k: fp[k] for k in cands if k in fp}
+    for chunk in _chunks([k for k in cands if k not in prices], 200):
         try:
             prices.update({k: v["price"] for k, v in toss.prices(chunk).items()})
         except toss.TossError as e:
@@ -313,6 +320,12 @@ def surge_scan(cfg: dict, log=print, exclude: set[str] | None = None) -> dict:
         if lo <= chg <= hi and min_price <= p <= max_price and r["value20_krw"] >= cfg["min_trading_value_krw"] * 0.3:
             movers.append((chg, s, p))
     movers.sort(reverse=True)
+    try:   # ⚡ 방금 갑자기 오른 종목은 거래량 확인을 먼저 (상위 40개 안에 들게)
+        from . import fastscan
+        hot = fastscan.HOT.get(market) or {}
+        movers.sort(key=lambda m_: (m_[1] not in hot, -m_[0]))
+    except Exception:
+        pass
     mins = session_minutes(market, extended=True)
     pre = mins is not None and mins < 0      # 프리장: 거래가 원래 적음 → '평소 하루 거래량의 몇 %가 벌써 거래됐나'로 판단
     elapsed = max(10, mins if mins is not None and mins > 0 else 390)
