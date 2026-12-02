@@ -1185,6 +1185,40 @@ def entry_regime_view(n: int = 200) -> dict:
     return {"text": "\n".join(lines), "rows": rows, "n": len(ts)}
 
 
+def flow_tag(nw: dict | None) -> str:
+    """🧾 급등 유형: 공시·뉴스 유무로 (기록용)"""
+    if not nw or not nw.get("ok"):
+        return tl.FLOW_UNK
+    if nw.get("items") or nw.get("bad"):
+        return tl.FLOW_DISC
+    if nw.get("heads"):
+        return tl.FLOW_NEWS
+    return tl.FLOW_SUPPLY
+
+
+def spike_high_fail(sym: str, price: float) -> dict:
+    """⏱️ 오늘 첫 거래량 폭발 봉부터 5분 고점을 그 뒤에 넘었는지 (기록용 · 못 구하면 {})"""
+    try:
+        bs = shadow._bars(sym, 120)
+        now = time.time()
+        for i in range(10, len(bs)):
+            ep = shadow._ep(bs[i]["t"])
+            if not ep or now - ep > 400 * 60:   # 오늘 장 밖 봉 제외
+                continue
+            prev = bs[max(0, i - 20):i]
+            base = sum(x["v"] for x in prev) / len(prev)
+            if base > 0 and bs[i]["v"] >= base * arena.SPIKE_VOL:
+                after = bs[i + 5:]
+                if not after:   # 폭발 직후라 아직 판단 못 함
+                    return {}
+                bh = max(float(x["h"]) for x in bs[i:i + 5])
+                ah = max(max(float(x["h"]) for x in after), float(price))
+                return {"spike_hi_fail": "실패" if ah <= bh else "갱신", "spike_hi_gap": round((float(price) / bh - 1) * 100, 2)}
+    except Exception:
+        pass
+    return {}
+
+
 def why_buy_text(feat: dict, est: dict | None, price: float, reason: str, ai_why: str = "") -> str:
     """📝 매수 근거를 수치로 (학습·복기용 · 절대 공란 아님)"""
     def _num(*ks):
@@ -2504,6 +2538,32 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
                 feat["why_buy"] = f"현재가 {price:g} | 규칙: {reason[:60]}" + (f" | 기대값 {float(est['ev']):+.2f}%" if est and isinstance(est.get("ev"), (int, float)) else "")
             feat["entry_filters"] = flt_txt   # 🧾 필터 적용 기록 (복기용)
             feat["why_buy"] = f"{feat.get('why_buy') or ''} | 필터: {flt_txt}"
+            if style == "surge":   # 📚 진입 시점 호가 (그림자 비교·검증 기록용 · 판단 끝난 뒤라 매수엔 영향 없음)
+                try:
+                    bk_ = extras.book_depth(sym)
+                except Exception:
+                    bk_ = None
+                if bk_:
+                    feat["ob_ratio"] = bk_["ratio"]   # 매수 잔량 / 매도 잔량
+                    ob_txt = f"매수/매도 잔량 {bk_['ratio']:.2f}배"
+                    if bk_.get("top_imb") is not None:
+                        k_ = fx if market == "US" else 1.0   # 원 환산
+                        feat["ob_top_imb"] = bk_["top_imb"]   # 상위 5호가 매수 금액 비중 (0~1)
+                        feat["ob_top_bid_krw"] = round(bk_["top_bid"] * k_)
+                        feat["ob_top_ask_krw"] = round(bk_["top_ask"] * k_)
+                        ob_txt += (f" · 상위5 매수 비중 {bk_['top_imb'] * 100:.0f}% · 두께 매수 {_amt_txt(feat['ob_top_bid_krw'])}"
+                                   f"/매도 {_amt_txt(feat['ob_top_ask_krw'])}")
+                else:
+                    ob_txt = "못 받음"
+                feat["why_buy"] = f"{feat['why_buy']} | 호가: {ob_txt}"
+                try:   # 🧾 급등 유형(공시·뉴스 유무) + 폭발 뒤 고점 갱신 여부 (기록용 · 매수엔 영향 없음)
+                    feat["flow_type"] = flow_tag(nw)
+                    feat.update(spike_high_fail(sym, price))
+                    hf_txt = (f"폭발 뒤 고점 {feat['spike_hi_fail']}(고점 대비 {feat['spike_hi_gap']:+.2f}%)"
+                              if feat.get("spike_hi_fail") else "폭발 뒤 고점 모름")
+                    feat["why_buy"] = f"{feat['why_buy']} | 유형: {feat['flow_type']} · {hf_txt} · 공매도 잔고 자료 없음"
+                except Exception as e:
+                    results.append(f"{sym}: 🧾 급등 유형 기록 실패 — {type(e).__name__}: {e}")
             try:   # 📊 진입 시점 거래량 배수·시장 국면 태그 (구간별 성적 비교용 · 매수엔 영향 없음)
                 vm = next((float(feat[k_]) for k_ in ("ratio", "vol_ratio") if isinstance(feat.get(k_), (int, float))
                            and not isinstance(feat.get(k_), bool)), None)
@@ -2841,6 +2901,14 @@ def _review_job(day: str, c: dict, mode_key: str) -> None:
                 pass
     except Exception as e:
         event("오류", f"학생 AI 학습 실패: {type(e).__name__}: {e}")
+    try:   # 🧾 급등 유형별 다음날·3일 뒤 성적 (가상만 · 20건↑ 이면 공유 노트로)
+        tl.flow_fill(c["market"])
+        fm_ = tl.flow_goal_check(c["market"])
+        if fm_:
+            event("급등 유형", fm_)
+            tl.add_lesson(c["market"], fm_, by="급등 유형 집계")
+    except Exception as e:
+        event("오류", f"급등 유형 집계 실패: {type(e).__name__}: {e}")
     try:   # 📊 성적 요약 (% 만) → GitHub 로 올라가서 Claude 가 매일 확인·개선 (판단 점검 뒤에 다시 한 번 씀)
         if config().get("perf_report", True):
             from . import perfreport
@@ -3488,11 +3556,19 @@ def _engine_one() -> str:
     return "\n".join(lines)
 
 
+def _amt_txt(won: float) -> str:
+    """원 금액 짧게 (억·만)"""
+    return f"{won / 1e8:.1f}억" if won >= 1e8 else f"{won / 1e4:,.0f}만"
+
+
 def _entry_text(f: dict) -> str:
     """일지의 '살 때 조건' 문구 (스윙/단타 따로, 값 없으면 '-')"""
     def v(k, fmt="{:g}"):
         return fmt.format(f[k]) if isinstance(f.get(k), (int, float)) else "-"
     vt = f" · 거래량 추세 {f['vtrend']}({v('vtrend_r')}배)" if f.get("vtrend") else ""   # 📈 진입 시점 거래량 추세
+    if isinstance(f.get("ob_ratio"), (int, float)):   # 📚 진입 시점 호가 (그림자 비교용 기록)
+        vt += f" · 호가 매수/매도 {f['ob_ratio']:.2f}배" + (f" 상위5 매수 {f['ob_top_imb'] * 100:.0f}%"
+                                                         if isinstance(f.get("ob_top_imb"), (int, float)) else "")
     if f.get("style") == "swing":
         val = f"{f['value20'] / 1e8:,.0f}억원" if isinstance(f.get("value20"), (int, float)) else "-"
         return (f"살 때 [스윙] 20일 {v('r20', '{:+.1f}')}% · 60일 {v('r60', '{:+.1f}')}% · RSI {v('rsi', '{:.0f}')} · 거래대금 {val}/일"
