@@ -1,9 +1,9 @@
 {
  "market": "KR",
- "generated": "2026-12-02 15:35 KST",
+ "generated": "2026-12-03 15:35 KST",
  "window_days": 30,
  "config": {
-  "mode": "paper",
+  "mode": "live",
   "strategy": "auto",
   "stop_loss_pct": 4.0,
   "partial_tp_pct": 1.5,
@@ -23,7 +23,7 @@
   "live_needs_proof": true,
   "live_proof_n": 10,
   "live_quality": true,
-  "lane_swing_mode": "paper",
+  "lane_swing_mode": "off",
   "lane_surge_mode": "paper",
   "claude_trading": false,
   "ai_decide": true,
@@ -45,23 +45,23 @@
   "us_premarket": true
  },
  "all": {
-  "n": 102,
-  "avg": -0.97,
-  "win": 33,
-  "front": -1.82,
-  "back": -0.12,
+  "n": 103,
+  "avg": -0.91,
+  "win": 34,
+  "front": -1.66,
+  "back": -0.16,
   "worst": -11.11,
   "best": 8.39
  },
  "by_book": {
   "live": {
-   "n": 13,
-   "avg": -1.97,
-   "win": 38,
-   "front": -1.43,
+   "n": 14,
+   "avg": -1.42,
+   "win": 43,
+   "front": -0.41,
    "back": -2.43,
    "worst": -6.27,
-   "best": 3.93
+   "best": 5.72
   },
   "paper": {
    "n": 89,
@@ -84,11 +84,11 @@
    "best": 7.27
   },
   "swing": {
-   "n": 12,
-   "avg": -1.96,
-   "win": 42,
-   "front": -0.44,
-   "back": -3.47,
+   "n": 13,
+   "avg": -1.37,
+   "win": 46,
+   "front": 0.45,
+   "back": -2.92,
    "worst": -11.11,
    "best": 8.39
   }
@@ -166,6 +166,15 @@
    "worst": -3.97,
    "best": -0.21
   },
+  "시간 초과": {
+   "n": 1,
+   "avg": 5.72,
+   "win": 100,
+   "front": null,
+   "back": 5.72,
+   "worst": 5.72,
+   "best": 5.72
+  },
   "익절": {
    "n": 1,
    "avg": 4.62,
@@ -178,13 +187,13 @@
  },
  "by_day": {
   "2026-11-10": {
-   "n": 6,
-   "avg": -1.43,
-   "win": 50,
-   "front": -3.88,
-   "back": 1.01,
+   "n": 7,
+   "avg": -0.41,
+   "win": 57,
+   "front": -2.04,
+   "back": 0.81,
    "worst": -6.27,
-   "best": 3.93
+   "best": 5.72
   },
   "2026-11-11": {
    "n": 4,
@@ -354,18 +363,14 @@
   "median": 2.2
  },
  "open_trades": {
-  "n": 1,
+  "n": 0,
   "by_book": {
-   "live": 1,
+   "live": 0,
    "paper": 0
   },
-  "oldest_days": 22
+  "oldest_days": 0
  },
  "candidates": {
-  "2026-11-24": {
-   "n": 60,
-   "bought": 0
-  },
   "2026-11-25": {
    "n": 119,
    "bought": 0
@@ -389,10 +394,13 @@
   "2026-12-02": {
    "n": 165,
    "bought": 0
+  },
+  "2026-12-03": {
+   "n": 0,
+   "bought": 0
   }
  },
  "skip_reasons": {
-  "2026-11-24": {},
   "2026-11-25": {
    "시장 분위기": 26,
    "정규장 상승률 미달": 109,
@@ -434,10 +442,11 @@
   "2026-12-02": {
    "공시": 118,
    "손해 본 종목 재진입 금지": 22
-  }
+  },
+  "2026-12-03": {}
  },
  "edge": {
-  "drought_days": 12,
+  "drought_days": 0,
   "veto_mode": "skip",
   "veto_stat": null,
   "blocked": {
@@ -493,7 +502,28 @@
   "picked_n": null,
   "picked_avg": null,
   "all_avg": null,
-  "t": "2026-12-02 15:35"
+  "t": "2026-12-03 15:35"
+ },
+ "student": {
+  "usable": false,
+  "n": 546,
+  "why": "처음 보는 후보로 3번 시험(0번 통과): 학생이 고른 0건 평균 +0.00% · 전체 -0.35% · 안 고른 -0.35% · 우연 범위 ±22.77%p · 확률 오차 0.644/0.640",
+  "folds_ok": 0,
+  "picked_n": 0,
+  "picked_avg": 0.0,
+  "all_avg": -0.35,
+  "skip_avg": -0.35,
+  "cur_avg": null,
+  "cur_n": 0,
+  "top": [
+   "거래량 폭발 뒤 경과 분(−0.13)",
+   "선생 '속공' 찬성(+0.11)",
+   "선생 '역발상' 찬성(−0.10)",
+   "선생 '거래량 폭발' 찬성(−0.07)",
+   "선생 '추세 추종' 찬성(−0.06)",
+   "거래량 배수(−0.06)"
+  ],
+  "t": "2026-12-03 15:35"
  },
  "arena": [
   {
@@ -619,10 +649,10 @@
   {
    "name": "무작위 대조군",
    "live": 0,
-   "n": 70,
-   "avg": -0.62,
-   "wavg": -0.62,
-   "win": 43,
+   "n": 71,
+   "avg": -0.7,
+   "wavg": -0.7,
+   "win": 40,
    "m30": -1.38,
    "m30_n": 70,
    "edge": null,
@@ -632,8 +662,8 @@
  "shadow_top": [],
  "shadow_current": null,
  "hist_samples": {
-  "n": 0,
-  "avg": null
+  "n": 27,
+  "avg": -0.03
  },
  "rule_changes": [
   {
@@ -646,7 +676,7 @@
     "surge_volume_ratio": 1.95,
     "max_daily_loss_pct": 7.0
    },
-   "result": "효과 확인 중 (바뀐 뒤 0/20건)"
+   "result": "효과 확인 중 (바뀐 뒤 9/20건)"
   }
  ],
  "errors_recent": {}
