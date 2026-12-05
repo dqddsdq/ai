@@ -1,0 +1,683 @@
+{
+ "market": "KR",
+ "generated": "2026-12-04 15:35 KST",
+ "window_days": 30,
+ "config": {
+  "mode": "live",
+  "strategy": "auto",
+  "stop_loss_pct": 4.0,
+  "partial_tp_pct": 1.5,
+  "partial_tp_ratio": 0.5,
+  "take_profit_pct": 3.0,
+  "trail_pct": 2.5,
+  "trail_wide_after_pct": 10.0,
+  "trail_wide_pct": 6.0,
+  "time_stop_min": 15,
+  "time_stop_up_pct": 0.5,
+  "limit_slip_pct": 0.5,
+  "surge_min_change_pct": 8.0,
+  "surge_max_change_pct": 30.0,
+  "surge_volume_ratio": 1.95,
+  "surge_min_change_regular": 12,
+  "surge_buy_cutoff_min": 180,
+  "live_needs_proof": true,
+  "live_proof_n": 10,
+  "live_quality": true,
+  "lane_swing_mode": "off",
+  "lane_surge_mode": "paper",
+  "claude_trading": false,
+  "ai_decide": true,
+  "paper_learn": true,
+  "relook": true,
+  "arena_on": true,
+  "arena_live": true,
+  "arena_live_n": 3,
+  "monthly_target_pct": 25.0,
+  "pick_count": 30,
+  "max_daily_loss_pct": 7.0,
+  "shadow_on": true,
+  "shadow_count": 30,
+  "prob_sizing": true,
+  "no_rebuy_after_loss": true,
+  "stop_slip_pct": 2,
+  "exit_check_sec": 5,
+  "hist_samples": true,
+  "us_premarket": true
+ },
+ "all": {
+  "n": 103,
+  "avg": -0.91,
+  "win": 34,
+  "front": -1.66,
+  "back": -0.16,
+  "worst": -11.11,
+  "best": 8.39
+ },
+ "by_book": {
+  "live": {
+   "n": 14,
+   "avg": -1.42,
+   "win": 43,
+   "front": -0.41,
+   "back": -2.43,
+   "worst": -6.27,
+   "best": 5.72
+  },
+  "paper": {
+   "n": 89,
+   "avg": -0.83,
+   "win": 33,
+   "front": -1.34,
+   "back": -0.33,
+   "worst": -11.11,
+   "best": 8.39
+  }
+ },
+ "by_style": {
+  "surge": {
+   "n": 90,
+   "avg": -0.84,
+   "win": 32,
+   "front": -1.35,
+   "back": -0.33,
+   "worst": -6.16,
+   "best": 7.27
+  },
+  "swing": {
+   "n": 13,
+   "avg": -1.37,
+   "win": 46,
+   "front": 0.45,
+   "back": -2.92,
+   "worst": -11.11,
+   "best": 8.39
+  }
+ },
+ "by_exit": {
+  "20일선 이탈": {
+   "n": 3,
+   "avg": -2.06,
+   "win": 0,
+   "front": -3.74,
+   "back": -1.22,
+   "worst": -3.74,
+   "best": -0.44
+  },
+  "AI 판단": {
+   "n": 10,
+   "avg": -1.15,
+   "win": 30,
+   "front": -0.43,
+   "back": -1.87,
+   "worst": -3.43,
+   "best": 0.67
+  },
+  "나눠 익절": {
+   "n": 27,
+   "avg": 2.72,
+   "win": 81,
+   "front": 3.42,
+   "back": 2.07,
+   "worst": -0.94,
+   "best": 7.27
+  },
+  "마감 정리": {
+   "n": 1,
+   "avg": -0.13,
+   "win": 0,
+   "front": null,
+   "back": -0.13,
+   "worst": -0.13,
+   "best": -0.13
+  },
+  "본전 정리": {
+   "n": 1,
+   "avg": 0.19,
+   "win": 100,
+   "front": null,
+   "back": 0.19,
+   "worst": 0.19,
+   "best": 0.19
+  },
+  "손절": {
+   "n": 27,
+   "avg": -5.29,
+   "win": 0,
+   "front": -5.49,
+   "back": -5.09,
+   "worst": -11.11,
+   "best": -4.24
+  },
+  "수익 지키기": {
+   "n": 8,
+   "avg": 2.28,
+   "win": 88,
+   "front": 2.4,
+   "back": 2.17,
+   "worst": -0.07,
+   "best": 8.39
+  },
+  "시간 손절": {
+   "n": 24,
+   "avg": -1.46,
+   "win": 0,
+   "front": -1.54,
+   "back": -1.39,
+   "worst": -3.97,
+   "best": -0.21
+  },
+  "시간 초과": {
+   "n": 1,
+   "avg": 5.72,
+   "win": 100,
+   "front": null,
+   "back": 5.72,
+   "worst": 5.72,
+   "best": 5.72
+  },
+  "익절": {
+   "n": 1,
+   "avg": 4.62,
+   "win": 100,
+   "front": null,
+   "back": 4.62,
+   "worst": 4.62,
+   "best": 4.62
+  }
+ },
+ "by_day": {
+  "2026-11-10": {
+   "n": 7,
+   "avg": -0.41,
+   "win": 57,
+   "front": -2.04,
+   "back": 0.81,
+   "worst": -6.27,
+   "best": 5.72
+  },
+  "2026-11-11": {
+   "n": 4,
+   "avg": -2.01,
+   "win": 50,
+   "front": -2.05,
+   "back": -1.97,
+   "worst": -4.32,
+   "best": 0.38
+  },
+  "2026-11-12": {
+   "n": 6,
+   "avg": -3.78,
+   "win": 0,
+   "front": -2.98,
+   "back": -4.58,
+   "worst": -4.73,
+   "best": -0.44
+  },
+  "2026-11-13": {
+   "n": 22,
+   "avg": -1.73,
+   "win": 32,
+   "front": -2.16,
+   "back": -1.3,
+   "worst": -11.11,
+   "best": 8.39
+  },
+  "2026-12-02": {
+   "n": 64,
+   "avg": -0.34,
+   "win": 34,
+   "front": -0.06,
+   "back": -0.62,
+   "worst": -6.16,
+   "best": 7.27
+  }
+ },
+ "surge_buckets": {
+  "거래량 10배+": {
+   "n": 33,
+   "avg": -0.43,
+   "win": 36,
+   "front": -0.73,
+   "back": -0.13,
+   "worst": -5.56,
+   "best": 5.94
+  },
+  "거래량 3~5배": {
+   "n": 23,
+   "avg": -0.75,
+   "win": 30,
+   "front": -0.9,
+   "back": -0.61,
+   "worst": -5.88,
+   "best": 5.72
+  },
+  "거래량 5~10배": {
+   "n": 15,
+   "avg": -1.16,
+   "win": 33,
+   "front": -2.28,
+   "back": -0.18,
+   "worst": -4.63,
+   "best": 7.27
+  },
+  "거래량 ~3배": {
+   "n": 19,
+   "avg": -1.42,
+   "win": 26,
+   "front": -1.45,
+   "back": -1.38,
+   "worst": -6.16,
+   "best": 5.1
+  },
+  "상승률 10~20%": {
+   "n": 26,
+   "avg": -0.32,
+   "win": 35,
+   "front": -1.26,
+   "back": 0.63,
+   "worst": -5.56,
+   "best": 5.94
+  },
+  "상승률 20~30%": {
+   "n": 9,
+   "avg": -1.2,
+   "win": 33,
+   "front": -2.15,
+   "back": -0.45,
+   "worst": -4.32,
+   "best": 0.19
+  },
+  "상승률 ~10%": {
+   "n": 55,
+   "avg": -1.03,
+   "win": 31,
+   "front": -1.53,
+   "back": -0.55,
+   "worst": -6.16,
+   "best": 7.27
+  },
+  "시간 120분 뒤": {
+   "n": 22,
+   "avg": -1.72,
+   "win": 23,
+   "front": -2.09,
+   "back": -1.35,
+   "worst": -6.16,
+   "best": 5.1
+  },
+  "시간 30~120분": {
+   "n": 23,
+   "avg": -1.02,
+   "win": 35,
+   "front": -1.86,
+   "back": -0.26,
+   "worst": -5.56,
+   "best": 5.94
+  },
+  "시간 장 초반 30분": {
+   "n": 24,
+   "avg": -0.22,
+   "win": 38,
+   "front": -1.93,
+   "back": 1.48,
+   "worst": -5.48,
+   "best": 7.27
+  },
+  "진입 늦은 진입(폭발 30분↑·+15%↑)": {
+   "n": 11,
+   "avg": -0.64,
+   "win": 36,
+   "front": -0.48,
+   "back": -0.77,
+   "worst": -4.33,
+   "best": 3.84
+  },
+  "진입 폭발 10~30분": {
+   "n": 26,
+   "avg": 0.22,
+   "win": 35,
+   "front": -0.75,
+   "back": 1.19,
+   "worst": -5.48,
+   "best": 7.27
+  },
+  "진입 폭발 30분↑": {
+   "n": 27,
+   "avg": -0.76,
+   "win": 33,
+   "front": -0.7,
+   "back": -0.81,
+   "worst": -6.16,
+   "best": 5.94
+  }
+ },
+ "surge_mfe": {
+  "never_plus1": 53,
+  "n": 90,
+  "plus3_then_loss": 1,
+  "avg_mfe": 1.47,
+  "avg_mae": -1.91
+ },
+ "stop_slip": {
+  "n": 36,
+  "median": 2.2
+ },
+ "open_trades": {
+  "n": 0,
+  "by_book": {
+   "live": 0,
+   "paper": 0
+  },
+  "oldest_days": 0
+ },
+ "candidates": {
+  "2026-11-25": {
+   "n": 119,
+   "bought": 0
+  },
+  "2026-11-26": {
+   "n": 157,
+   "bought": 0
+  },
+  "2026-11-27": {
+   "n": 177,
+   "bought": 0
+  },
+  "2026-11-30": {
+   "n": 97,
+   "bought": 0
+  },
+  "2026-12-01": {
+   "n": 192,
+   "bought": 0
+  },
+  "2026-12-02": {
+   "n": 165,
+   "bought": 0
+  },
+  "2026-12-03": {
+   "n": 0,
+   "bought": 0
+  }
+ },
+ "skip_reasons": {
+  "2026-11-25": {
+   "시장 분위기": 26,
+   "정규장 상승률 미달": 109,
+   "지는 시간대": 24,
+   "늦은 시간": 35
+  },
+  "2026-11-26": {
+   "정규장 상승률 미달": 137,
+   "시장 분위기": 28,
+   "반등 대기": 25,
+   "고점 추격": 4,
+   "기대값 마이너스": 7,
+   "지는 시간대": 29,
+   "늦은 시간": 33
+  },
+  "2026-11-27": {
+   "공시": 2,
+   "정규장 상승률 미달": 158,
+   "고점 추격": 18,
+   "반등 대기": 29,
+   "시장 분위기": 30,
+   "지는 시간대": 37,
+   "기대값 마이너스": 3,
+   "늦은 시간": 40
+  },
+  "2026-11-30": {
+   "늦은 시간": 36,
+   "정규장 상승률 미달": 74
+  },
+  "2026-12-01": {
+   "시장 분위기": 15,
+   "반등 대기": 12,
+   "정규장 상승률 미달": 178,
+   "고점 추격": 5,
+   "기대값 마이너스": 3,
+   "지는 시간대": 21,
+   "늦은 시간": 23
+  },
+  "2026-12-02": {
+   "공시": 118,
+   "손해 본 종목 재진입 금지": 22
+  },
+  "2026-12-03": {}
+ },
+ "edge": {
+  "drought_days": 0,
+  "veto_mode": "skip",
+  "veto_stat": null,
+  "blocked": {
+   "거래량 10배+": {
+    "n": 33,
+    "avg": -0.43
+   },
+   "시간 30~120분": {
+    "n": 23,
+    "avg": -1.02
+   },
+   "시간 120분 뒤": {
+    "n": 22,
+    "avg": -1.72
+   },
+   "상승률 ~10%": {
+    "n": 55,
+    "avg": -1.03
+   },
+   "거래량 3~5배": {
+    "n": 23,
+    "avg": -0.75
+   },
+   "진입 폭발 30분↑": {
+    "n": 27,
+    "avg": -0.76
+   }
+  },
+  "boost": {},
+  "calib": {
+   "0.00-0.40": {
+    "n": 76,
+    "pred": 0.259,
+    "real": 0.303,
+    "k": 1.168
+   }
+  },
+  "ev_calib": {
+   "surge:마이너스": {
+    "n": 86,
+    "pred": -1.81,
+    "real": -0.91,
+    "shift": 0.9
+   }
+  },
+  "stop_stat": null
+ },
+ "selfmodel": {
+  "usable": false,
+  "n": 90,
+  "why": "기록 90건 — 110건부터 학습해요 (그 전엔 규칙·통계로)",
+  "folds_ok": null,
+  "picked_n": null,
+  "picked_avg": null,
+  "all_avg": null,
+  "t": "2026-12-04 15:35"
+ },
+ "student": {
+  "usable": false,
+  "n": 547,
+  "why": "처음 보는 후보로 3번 시험(0번 통과): 학생이 고른 0건 평균 +0.00% · 전체 -0.35% · 안 고른 -0.35% · 우연 범위 ±22.77%p · 확률 오차 0.643/0.639",
+  "folds_ok": 0,
+  "picked_n": 0,
+  "picked_avg": 0.0,
+  "all_avg": -0.35,
+  "skip_avg": -0.35,
+  "cur_avg": null,
+  "cur_n": 0,
+  "top": [
+   "거래량 폭발 뒤 경과 분(−0.13)",
+   "선생 '속공' 찬성(+0.11)",
+   "선생 '역발상' 찬성(−0.10)",
+   "선생 '거래량 폭발' 찬성(−0.07)",
+   "선생 '추세 추종' 찬성(−0.06)",
+   "선생 찬성 비율(−0.06)"
+  ],
+  "t": "2026-12-04 15:35"
+ },
+ "arena": [
+  {
+   "name": "돌파",
+   "live": 0,
+   "n": 61,
+   "avg": 0.02,
+   "wavg": 0.0,
+   "win": 37,
+   "m30": 0.52,
+   "m30_n": 60,
+   "edge": 0.62,
+   "ctrl": false
+  },
+  {
+   "name": "통계파",
+   "live": 0,
+   "n": 9,
+   "avg": 0.04,
+   "wavg": -0.03,
+   "win": 44,
+   "m30": 0.01,
+   "m30_n": 9,
+   "edge": 0.59,
+   "ctrl": false
+  },
+  {
+   "name": "프리장 선발",
+   "live": 0,
+   "n": 55,
+   "avg": 0.05,
+   "wavg": 0.06,
+   "win": 40,
+   "m30": -0.08,
+   "m30_n": 55,
+   "edge": 0.68,
+   "ctrl": false
+  },
+  {
+   "name": "눌림목",
+   "live": 0,
+   "n": 25,
+   "avg": -0.63,
+   "wavg": -0.63,
+   "win": 20,
+   "m30": -0.52,
+   "m30_n": 25,
+   "edge": -0.01,
+   "ctrl": false
+  },
+  {
+   "name": "속공",
+   "live": 0,
+   "n": 33,
+   "avg": -0.66,
+   "wavg": -0.62,
+   "win": 20,
+   "m30": -0.55,
+   "m30_n": 32,
+   "edge": -0.0,
+   "ctrl": false
+  },
+  {
+   "name": "추세 추종",
+   "live": 0,
+   "n": 27,
+   "avg": -0.98,
+   "wavg": -1.0,
+   "win": 22,
+   "m30": -0.81,
+   "m30_n": 26,
+   "edge": -0.38,
+   "ctrl": false
+  },
+  {
+   "name": "역발상",
+   "live": 0,
+   "n": 28,
+   "avg": -1.13,
+   "wavg": -1.12,
+   "win": 32,
+   "m30": -1.05,
+   "m30_n": 28,
+   "edge": -0.5,
+   "ctrl": false
+  },
+  {
+   "name": "거래량 폭발",
+   "live": 0,
+   "n": 42,
+   "avg": -0.83,
+   "wavg": -0.85,
+   "win": 27,
+   "m30": -1.31,
+   "m30_n": 42,
+   "edge": -0.23,
+   "ctrl": false
+  },
+  {
+   "name": "뉴스 확인",
+   "live": 0,
+   "n": 0,
+   "avg": 0.0,
+   "wavg": 0.0,
+   "win": 0,
+   "m30": 0.0,
+   "m30_n": 0,
+   "edge": null,
+   "ctrl": false
+  },
+  {
+   "name": "보수형",
+   "live": 0,
+   "n": 2,
+   "avg": -2.05,
+   "wavg": -2.05,
+   "win": 0,
+   "m30": -0.14,
+   "m30_n": 2,
+   "edge": null,
+   "ctrl": false
+  },
+  {
+   "name": "무작위 대조군",
+   "live": 0,
+   "n": 71,
+   "avg": -0.7,
+   "wavg": -0.7,
+   "win": 40,
+   "m30": -1.38,
+   "m30_n": 70,
+   "edge": null,
+   "ctrl": true
+  }
+ ],
+ "shadow_top": [],
+ "shadow_current": null,
+ "hist_samples": {
+  "n": 33,
+  "avg": 0.36
+ },
+ "rule_changes": [
+  {
+   "t": "2026-12-02 06:05:03",
+   "before": {
+    "surge_volume_ratio": 1.5,
+    "max_daily_loss_pct": 8.0
+   },
+   "after": {
+    "surge_volume_ratio": 1.95,
+    "max_daily_loss_pct": 7.0
+   },
+   "result": "효과 확인 중 (바뀐 뒤 14/20건)"
+  }
+ ],
+ "errors_recent": {}
+}
