@@ -1,6 +1,6 @@
 {
  "market": "KR",
- "generated": "2026-12-04 15:35 KST",
+ "generated": "2026-12-07 15:35 KST",
  "window_days": 30,
  "config": {
   "mode": "live",
@@ -502,17 +502,17 @@
   "picked_n": null,
   "picked_avg": null,
   "all_avg": null,
-  "t": "2026-12-04 15:35"
+  "t": "2026-12-07 15:35"
  },
  "student": {
   "usable": false,
-  "n": 547,
-  "why": "처음 보는 후보로 3번 시험(0번 통과): 학생이 고른 0건 평균 +0.00% · 전체 -0.35% · 안 고른 -0.35% · 우연 범위 ±22.77%p · 확률 오차 0.643/0.639",
+  "n": 548,
+  "why": "처음 보는 후보로 3번 시험(0번 통과): 학생이 고른 0건 평균 +0.00% · 전체 -0.36% · 안 고른 -0.36% · 우연 범위 ±22.77%p · 확률 오차 0.643/0.639",
   "folds_ok": 0,
   "picked_n": 0,
   "picked_avg": 0.0,
-  "all_avg": -0.35,
-  "skip_avg": -0.35,
+  "all_avg": -0.36,
+  "skip_avg": -0.36,
   "cur_avg": null,
   "cur_n": 0,
   "top": [
@@ -523,7 +523,7 @@
    "선생 '추세 추종' 찬성(−0.06)",
    "선생 찬성 비율(−0.06)"
   ],
-  "t": "2026-12-04 15:35"
+  "t": "2026-12-07 15:35"
  },
  "arena": [
   {
@@ -662,8 +662,8 @@
  "shadow_top": [],
  "shadow_current": null,
  "hist_samples": {
-  "n": 33,
-  "avg": 0.36
+  "n": 46,
+  "avg": 0.46
  },
  "rule_changes": [
   {
@@ -676,7 +676,7 @@
     "surge_volume_ratio": 1.95,
     "max_daily_loss_pct": 7.0
    },
-   "result": "효과 확인 중 (바뀐 뒤 14/20건)"
+   "result": "효과 확인 중 (바뀐 뒤 16/20건)"
   }
  ],
  "errors_recent": {}
