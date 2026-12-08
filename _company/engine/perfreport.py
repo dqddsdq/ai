@@ -131,7 +131,34 @@ def build(market: str) -> dict:
             k = re.sub(r"[\d.,]+", "#", str(e.get("text", "")))[:60]
             errs[k] = errs.get(k, 0) + 1
     rep["errors_recent"] = errs
+    rep["health"] = _health(at, market, evs)
     return rep
+
+
+def _health(at, market: str, evs: list) -> dict:
+    """🩺 왜 안 사는지 원인 찾기용 (횟수·시각·상태만 · 종목·금액 없음)"""
+    out: dict = {}
+    try:
+        with at.in_market(market):
+            s = at.state()
+            pf = s.get("preflight") or {}
+            out["preflight"] = {"day": pf.get("day"), "at": pf.get("at"), "closed": pf.get("closed"), "ok": pf.get("ok"),
+                                "fails": [x.get("name") for x in pf.get("checks") or [] if x.get("critical") and not x.get("ok")]}
+            out["halted_today"] = str(s.get("halted_today") or "")[:120]
+            out["state_day"] = s.get("day")
+            from . import picker
+            out["base_ready"] = bool(picker.base_ready(market))
+        out["diag"] = dict(at._diag.get(market) or {})
+        out["lap"] = dict(at._lap.get(market) or {})
+    except Exception as e:
+        out["err"] = type(e).__name__
+    kinds: dict = {}
+    for e in evs[-300:]:
+        kinds[e.get("kind", "?")] = kinds.get(e.get("kind", "?"), 0) + 1
+    out["event_kinds"] = kinds
+    out["status_events"] = [f"{str(e.get('t', ''))[5:16]} {e.get('kind')}: {str(e.get('text', ''))[:100]}"
+                            for e in evs if e.get("kind") in ("휴장", "실데이터", "정지", "복구", "설정")][-8:]
+    return out
 
 
 def _clean(rep: dict) -> dict:

@@ -3399,6 +3399,7 @@ def start(log_fn=print) -> None:
         t_full = time.time()
         r = run_once()   # 후보 찾기 동안에도 손절 확인은 _guarded 가 계속
         _lap[m]["full"] = round(time.time() - t_full, 1)
+        _note_full(m, r)
         if _lap[m]["full"] > max(3 * exit_sec, 20) and _has_pos(c):
             _lap_log(m, f"전체 매매 바퀴가 {_lap[m]['full']:.0f}초 걸림")
         for line in r.get("results", []):
@@ -4143,6 +4144,25 @@ _kick = threading.Event()   # ⚡ 아무 시장이나 깨우면 루프가 5초�
 _exit_at = {"US": 0.0, "KR": 0.0}       # 시장별 마지막 손절 확인 시각
 _lap: dict = {"US": {}, "KR": {}}       # 최근 바퀴 시간 (지연 원인 보기용)
 _lap_warn = {"US": 0.0, "KR": 0.0}      # 지연 경고 마지막 시각 (3분에 한 번만)
+
+
+_diag: dict = {"US": {}, "KR": {}}      # 🩺 전체 매매 바퀴 기록 (성적 요약 'health' 로 · 종목·금액 없음)
+
+
+def _note_full(m: str, r: dict) -> None:
+    try:
+        d = _diag[m]
+        day = state().get("day")
+        if d.get("day") != day:
+            d.clear(); d["day"] = day
+        d["full_runs"] = d.get("full_runs", 0) + 1
+        d["last_full"] = datetime.now(KST).strftime("%H:%M:%S")
+        d["msg"] = str(r.get("message") or "")[:80]
+        notes = [ln for ln in r.get("results") or [] if ln[:1] in ("⛔", "🔎", "🩺", "🚧") or ln.startswith("🎯 이번 달")]
+        d["notes"] = [ln[:100] for ln in notes][:6]
+        d["n_lines"] = len(r.get("results") or [])
+    except Exception:
+        pass
 
 
 def _exit_every(m: str, c: dict) -> float:
