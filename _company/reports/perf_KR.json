@@ -1,6 +1,6 @@
 {
  "market": "KR",
- "generated": "2026-12-07 15:35 KST",
+ "generated": "2026-12-08 15:35 KST",
  "window_days": 30,
  "config": {
   "mode": "live",
@@ -502,7 +502,7 @@
   "picked_n": null,
   "picked_avg": null,
   "all_avg": null,
-  "t": "2026-12-07 15:35"
+  "t": "2026-12-08 15:35"
  },
  "student": {
   "usable": false,
@@ -523,7 +523,7 @@
    "선생 '추세 추종' 찬성(−0.06)",
    "선생 찬성 비율(−0.06)"
   ],
-  "t": "2026-12-07 15:35"
+  "t": "2026-12-08 15:35"
  },
  "arena": [
   {
@@ -662,7 +662,7 @@
  "shadow_top": [],
  "shadow_current": null,
  "hist_samples": {
-  "n": 46,
+  "n": 47,
   "avg": 0.46
  },
  "rule_changes": [
