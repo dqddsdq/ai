@@ -9,6 +9,8 @@
   얻은 교훈은 저장해서 다음 목표에도 쓰고, 쓸만한 작업은 '스킬'(스크립트)로 만들어 재사용
 - 자기 개선: 자기 소스 코드를 읽고 고친다. 고치기 전 백업 -> 문법 검사 -> 자체 테스트(--selftest)
   -> 변경 내용 확인 -> 적용 -> 재시작. 문제가 생기면 `rollback` 명령으로 되돌린다.
+- 두뇌 성장: 성공한 작업 과정을 훈련 데이터로 모으고, train_brain.py로 모델을 추가 학습해
+  새 두뇌(jarvis-brain-vN)로 교체한다. `brain` 명령으로 확인·교체·되돌리기.
 
 사용법은 README.md 참고.
 """
@@ -36,9 +38,28 @@ from ddgs import DDGS
 
 # ---------------------------------------------------------------- 설정
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-CHAT_MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
+DEFAULT_MODEL = "qwen3:14b"
 EMBED_MODEL = os.environ.get("JARVIS_EMBED_MODEL", "nomic-embed-text")
 DB_PATH = Path(os.environ.get("JARVIS_DB", Path.home() / ".jarvis_local" / "brain.db"))
+CONFIG_PATH = DB_PATH.parent / "config.json"  # 현재 두뇌(모델)와 교체 기록
+TRAIN_DATA = DB_PATH.parent / "training" / "trajectories.jsonl"  # 두뇌 훈련용 성공 사례
+MIN_TRAIN_SCORE = 8  # 이 점수 이상으로 성공한 시도만 훈련 데이터로 저장
+
+
+def load_config() -> dict:
+    try:
+        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_config(cfg: dict) -> None:
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+# 우선순위: 환경변수 JARVIS_MODEL > config.json의 현재 두뇌 > 기본 모델
+CHAT_MODEL = os.environ.get("JARVIS_MODEL") or load_config().get("model") or DEFAULT_MODEL
 NUM_CTX = int(os.environ.get("JARVIS_CTX", "16384"))
 
 PAGE_CHARS = 8000  # 웹페이지에서 읽어 들일 최대 글자 수
@@ -448,6 +469,30 @@ SYSTEM = f"""너는 JARVIS, 사용자의 컴퓨터에서 돌아가는 개인 AI 
 환경: {platform.system()} {platform.release()}, 작업 폴더: {os.getcwd()}"""
 
 
+def save_trajectory(messages: list, source: str, goal: str = "", score=None) -> None:
+    """성공한 대화(도구 사용 과정 포함)를 두뇌 훈련 데이터로 저장."""
+    clean = []
+    for m in messages:
+        m = {k: v for k, v in m.items() if k in ("role", "content", "tool_calls", "tool_name")}
+        if m.get("role") == "assistant":
+            m["content"] = strip_think(m.get("content", ""))
+        clean.append(m)
+    if not any(m["role"] == "assistant" for m in clean):
+        return
+    TRAIN_DATA.parent.mkdir(parents=True, exist_ok=True)
+    with open(TRAIN_DATA, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"source": source, "goal": goal, "score": score, "model": CHAT_MODEL,
+                            "created_at": datetime.now().isoformat(timespec="seconds"),
+                            "messages": clean, "tools": TOOLS}, ensure_ascii=False) + "\n")
+
+
+def count_trajectories() -> int:
+    if not TRAIN_DATA.exists():
+        return 0
+    with open(TRAIN_DATA, encoding="utf-8") as f:
+        return sum(1 for line in f if line.strip())
+
+
 class Assistant:
     def __init__(self, llm: Ollama, brain: Brain, learner: Learner, auto: bool):
         self.llm, self.brain, self.learner, self.auto = llm, brain, learner, auto
@@ -624,7 +669,8 @@ class Assistant:
                 "끝나면 무엇을 했고 각 성공 기준이 어떻게 됐는지 보고하라."
             )
             # 시도마다 깨끗한 대화로 시작 (이전 시도 정보는 위 요약으로 전달)
-            report, trace = self.handle(task, messages=[{"role": "system", "content": SYSTEM}], max_steps=25)
+            run_msgs = [{"role": "system", "content": SYSTEM}]
+            report, trace = self.handle(task, messages=run_msgs, max_steps=25)
 
             verdict = parse_json_obj(self.llm.ask(
                 f"목표: {goal}\n성공 기준:\n" + "\n".join(f"- {c}" for c in criteria) +
@@ -648,6 +694,13 @@ class Assistant:
                 gaps.append(str(verdict["capability_gap"]))
             if achieved:
                 print(f"\n✅ 목표 달성 ({rnd}번째 시도)")
+                try:
+                    score = float(verdict.get("score", 0))
+                except (TypeError, ValueError):
+                    score = 0
+                if score >= MIN_TRAIN_SCORE:
+                    save_trajectory(run_msgs, "goal", goal, score)
+                    log(f"성공 과정을 두뇌 훈련 데이터로 저장 (총 {count_trajectories()}개)")
                 return True
             history.append({"result": clip(report, 600), "missing": verdict.get("missing", ""),
                             "improve": verdict.get("improve", "")})
@@ -665,7 +718,7 @@ class Assistant:
     def loop(self) -> None:
         s = self.brain.stats()
         print(f"JARVIS Local 준비 완료 — 모델 {CHAT_MODEL}, 지식 {s['notes']}개, 공부 주제 {s['topics']}개")
-        print("명령: /goal 목표, /improve 개선요청, /learn 주제, /topics, /lessons, /skills, /stats, /reset, /exit")
+        print("명령: /goal 목표, /improve 개선요청, /learn 주제, /good, /topics, /lessons, /skills, /stats, /reset, /exit")
         if self.auto:
             print("\033[31m주의: --auto 모드에서는 명령이 확인 없이 실행됩니다.\033[0m")
         while True:
@@ -678,6 +731,10 @@ class Assistant:
                 continue
             if line in ("/exit", "exit", "종료"):
                 return
+            if line == "/good":
+                save_trajectory(self.messages, "user_good")
+                print(f"좋은 예시로 저장했습니다. 두뇌 훈련 데이터 {count_trajectories()}개")
+                continue
             if line == "/reset":
                 self.messages = self.messages[:1]
                 print("대화를 초기화했습니다. (공부한 지식은 그대로)")
@@ -760,7 +817,71 @@ def selftest() -> None:
     final, _ = a.handle("안녕", messages=[{"role": "system", "content": SYSTEM}])
     assert final == "ok"
     assert "def selftest" in code_outline()
+    global TRAIN_DATA
+    TRAIN_DATA = DB_PATH.parent / "training" / "t.jsonl"
+    save_trajectory([{"role": "system", "content": "s"}, {"role": "user", "content": "u"},
+                     {"role": "assistant", "content": "<think>x</think>답"}], "test")
+    assert count_trajectories() == 1
+    assert json.loads(TRAIN_DATA.read_text(encoding="utf-8"))["messages"][2]["content"] == "답"
     print("SELFTEST OK")
+
+
+# ---------------------------------------------------------------- 두뇌 관리
+def check_brain(model: str) -> tuple[bool, str]:
+    """새 두뇌가 대답과 도구 호출을 제대로 하는지 기본 점검."""
+    def call(msgs, tools=None):
+        body = {"model": model, "messages": msgs, "stream": False, "options": {"num_ctx": 4096}}
+        if tools:
+            body["tools"] = tools
+        r = requests.post(f"{OLLAMA_URL}/api/chat", json=body, timeout=600)
+        r.raise_for_status()
+        return r.json()["message"]
+    try:
+        m = call([{"role": "user", "content": "1+1은? 숫자만 답해."}])
+        if "2" not in strip_think(m.get("content", "")):
+            return False, f"간단한 질문에 엉뚱하게 답함: {m.get('content', '')[:100]}"
+        m = call([{"role": "system", "content": SYSTEM},
+                  {"role": "user", "content": "search_memory 도구로 '파이썬'을 찾아줘."}], TOOLS)
+        calls = m.get("tool_calls") or []
+        if not calls or calls[0]["function"]["name"] != "search_memory":
+            return False, "도구를 제대로 호출하지 못함"
+    except requests.RequestException as e:
+        return False, f"모델 실행 실패: {e}"
+    return True, "대답과 도구 호출 정상"
+
+
+def brain_command(action: str, model: str | None) -> None:
+    cfg = load_config()
+    current = cfg.get("model") or DEFAULT_MODEL
+    if action == "status":
+        print(f"현재 두뇌: {current}")
+        print(f"교체 기록: {' → '.join(cfg.get('history', [])) or '(없음)'}")
+        print(f"훈련 데이터: {count_trajectories()}개 ({TRAIN_DATA})")
+        print("새 두뇌 훈련: python train_brain.py   (README의 '두뇌 성장' 참고)")
+        return
+    if action == "rollback":
+        history = cfg.get("history", [])
+        if not history:
+            print("되돌릴 이전 두뇌가 없습니다.")
+            return
+        cfg["model"] = history.pop()
+        cfg["history"] = history
+        save_config(cfg)
+        print(f"이전 두뇌로 되돌렸습니다: {cfg['model']}")
+        return
+    if not model:
+        sys.exit("모델 이름을 입력하세요. 예: python jarvis_local.py brain use jarvis-brain-v1")
+    print(f"'{model}' 점검 중...")
+    ok, msg = check_brain(model)
+    print(("✅ " if ok else "❌ ") + msg)
+    if action == "use":
+        if not ok:
+            print("점검을 통과하지 못해서 교체하지 않았습니다.")
+            return
+        cfg.setdefault("history", []).append(current)
+        cfg["model"] = model
+        save_config(cfg)
+        print(f"두뇌를 교체했습니다: {current} → {model}  (되돌리기: brain rollback)")
 
 
 # ---------------------------------------------------------------- CLI
@@ -781,6 +902,9 @@ def main() -> None:
     ip = sub.add_parser("improve", help="내 코드를 스스로 고쳐서 기능 추가/개선")
     ip.add_argument("request")
     sub.add_parser("rollback", help="마지막 자기 수정 이전 버전으로 되돌리기")
+    bp = sub.add_parser("brain", help="두뇌(모델) 상태 보기·교체·되돌리기")
+    bp.add_argument("action", choices=["status", "use", "rollback", "check"])
+    bp.add_argument("model", nargs="?")
     opts = ap.parse_args()
 
     if opts.selftest:
@@ -788,6 +912,9 @@ def main() -> None:
         return
     if opts.cmd == "rollback":
         print(rollback_self())
+        return
+    if opts.cmd == "brain":
+        brain_command(opts.action, opts.model)
         return
 
     llm = Ollama()
