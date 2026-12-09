@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS</title>
+<style>
+  :root {
+    --bg: #16181d; --panel: #1e2128; --panel2: #262a33; --line: #323743;
+    --text: #e6e8ec; --muted: #9aa1ad; --accent: #5aa9ff; --ok: #4cc38a; --warn: #f2b84b; --bad: #f06a6a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.6 "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  .app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+
+  /* 사이드바 */
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .brand { padding: 18px 16px 10px; font-weight: 700; font-size: 18px; letter-spacing: .5px; }
+  .brand small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+  .newchat { margin: 6px 12px 10px; padding: 10px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel2); cursor: pointer; text-align: left; }
+  .newchat:hover { border-color: var(--accent); }
+  .chats { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
+  .chat-item { display: flex; align-items: center; gap: 6px; padding: 9px 10px; border-radius: 8px; cursor: pointer;
+    color: var(--muted); }
+  .chat-item:hover { background: var(--panel2); color: var(--text); }
+  .chat-item.active { background: var(--panel2); color: var(--text); }
+  .chat-item span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .chat-item .del { visibility: hidden; border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 4px; }
+  .chat-item:hover .del { visibility: visible; }
+  .chat-item .del:hover { color: var(--bad); }
+  .side-foot { border-top: 1px solid var(--line); padding: 12px 14px; font-size: 12.5px; color: var(--muted); }
+  .side-foot label { display: block; margin: 8px 0 3px; }
+  .side-foot select, .side-foot input { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); }
+  .stats { margin-top: 8px; }
+
+  /* 본문 */
+  main { display: flex; flex-direction: column; min-height: 0; }
+  .banner { display: none; background: #3a2a14; color: var(--warn); padding: 10px 18px; border-bottom: 1px solid var(--line); }
+  .messages { flex: 1; overflow-y: auto; padding: 24px 0 12px; }
+  .row { max-width: 860px; margin: 0 auto; padding: 6px 24px; }
+  .user .bubble { margin-left: auto; max-width: 80%; width: fit-content; background: #2b3a55; padding: 10px 14px;
+    border-radius: 14px 14px 4px 14px; white-space: pre-wrap; word-break: break-word; }
+  .assistant .who { font-size: 12.5px; color: var(--accent); font-weight: 700; margin-bottom: 2px; }
+  .md p { margin: 6px 0; }
+  .md pre { background: #0f1115; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; }
+  .md code { background: #0f1115; padding: 1px 5px; border-radius: 4px; font-family: Consolas, "D2Coding", monospace; font-size: 13.5px; }
+  .md pre code { padding: 0; background: none; }
+  .md table { border-collapse: collapse; margin: 8px 0; }
+  .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; }
+  .md h1, .md h2, .md h3 { margin: 12px 0 4px; line-height: 1.3; }
+  .md ul, .md ol { margin: 4px 0; padding-left: 22px; }
+  details.steps { margin: 4px 0 6px; color: var(--muted); font-size: 13px; }
+  details.steps summary { cursor: pointer; user-select: none; }
+  details.steps div { padding: 1px 0 1px 14px; font-family: Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  .notice { color: var(--muted); font-size: 13.5px; white-space: pre-wrap; margin: 4px 0; }
+  .todos { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 6px 0;
+    font-size: 13.5px; white-space: pre-wrap; }
+  .diff { background: #0f1115; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 6px 0;
+    font: 12.5px/1.45 Consolas, monospace; overflow-x: auto; white-space: pre; }
+  .diff .add { color: var(--ok); } .diff .rem { color: var(--bad); }
+  .error { background: #3a1818; border: 1px solid #6b2a2a; color: #ffb3b3; border-radius: 8px; padding: 8px 12px; margin: 6px 0;
+    white-space: pre-wrap; font-size: 13.5px; }
+  .confirm { border: 1px solid var(--warn); background: #2e2716; border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+  .confirm.danger { border-color: var(--bad); background: #321a1a; }
+  .confirm pre { margin: 6px 0; white-space: pre-wrap; word-break: break-all; font: 13px Consolas, monospace; }
+  .confirm button { margin-right: 8px; padding: 6px 16px; border-radius: 8px; border: 0; cursor: pointer; font-weight: 600; }
+  .confirm .yes { background: var(--ok); color: #082414; } .confirm .no { background: var(--panel2); }
+  .confirm .result { font-size: 13px; color: var(--muted); }
+  .thinking { color: var(--muted); font-size: 13.5px; }
+  .thinking::after { content: "…"; animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .empty { text-align: center; color: var(--muted); margin-top: 18vh; padding: 0 24px; }
+  .empty h1 { color: var(--text); font-size: 28px; margin-bottom: 6px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 18px; }
+  .examples button { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+  .examples button:hover { border-color: var(--accent); }
+
+  /* 입력창 */
+  .composer { padding: 10px 24px 18px; }
+  .box { max-width: 860px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; padding: 8px 8px 8px 14px; }
+  .box:focus-within { border-color: var(--accent); }
+  textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; max-height: 220px; padding: 6px 0; }
+  .send { border: 0; border-radius: 10px; padding: 8px 16px; background: var(--accent); color: #06203d; font-weight: 700; cursor: pointer; }
+  .send.stop { background: var(--bad); color: #2b0909; }
+  .send:disabled { opacity: .4; cursor: default; }
+  .hint { max-width: 860px; margin: 6px auto 0; font-size: 12px; color: var(--muted); }
+  @media (max-width: 760px) { .app { grid-template-columns: 1fr; } aside { display: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">JARVIS <small id="model">로컬 AI</small></div>
+    <button class="newchat" id="newchat">＋ 새 대화</button>
+    <div class="chats" id="chats"></div>
+    <div class="side-foot">
+      <label>작업 폴더</label>
+      <input id="workdir" title="Enter를 눌러 변경">
+      <label>권한 모드</label>
+      <select id="mode">
+        <option value="safe">safe — 위험한 작업만 확인</option>
+        <option value="ask">ask — 모든 작업 확인</option>
+        <option value="auto">auto — 확인 없음</option>
+      </select>
+      <div class="stats" id="stats"></div>
+    </div>
+  </aside>
+  <main>
+    <div class="banner" id="banner"></div>
+    <div class="messages" id="messages"></div>
+    <div class="composer">
+      <div class="box">
+        <textarea id="input" rows="1" placeholder="JARVIS에게 메시지 보내기 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+        <button class="send" id="send">전송</button>
+      </div>
+      <div class="hint">명령: /goal 목표 · /improve 개선요청 · /learn 주제 · /good · /lessons · /skills · /topics</div>
+    </div>
+  </main>
+</div>
+<script>
+const TOKEN = "__TOKEN__";
+const $ = (id) => document.getElementById(id);
+let chatId = localStorage.getItem("jarvis-chat") || null;
+let busy = false, jobId = null, stopRequested = false;
+
+async function api(path, body) {
+  const opt = { headers: { "X-Jarvis-Token": TOKEN } };
+  if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || r.statusText), { status: r.status });
+  return data;
+}
+
+// ---------- 마크다운 (외부 라이브러리 없이 간단히)
+function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function inline(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+}
+function md(text) {
+  const lines = text.replace(/\r/g, "").split("\n");
+  let out = "", i = 0;
+  while (i < lines.length) {
+    let l = lines[i];
+    if (/^```/.test(l)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++; out += `<pre><code>${esc(buf.join("\n"))}</code></pre>`; continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+      let t = "<table><tr>" + cells(l).map((c) => `<th>${c}</th>`).join("") + "</tr>"; i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) t += "<tr>" + cells(lines[i++]).map((c) => `<td>${c}</td>`).join("") + "</tr>";
+      out += t + "</table>"; continue;
+    }
+    const h = l.match(/^(#{1,3})\s+(.*)/);
+    if (h) { out += `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`; i++; continue; }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+      const ordered = /^\s*\d+\./.test(l); let items = "";
+      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items += `<li>${inline(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ""))}</li>`;
+      out += ordered ? `<ol>${items}</ol>` : `<ul>${items}</ul>`; continue;
+    }
+    if (!l.trim()) { i++; continue; }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(```|#{1,3}\s|\s*([-*]|\d+\.)\s)/.test(lines[i])) para.push(inline(lines[i++]));
+    out += `<p>${para.join("<br>")}</p>`;
+  }
+  return out;
+}
+
+// ---------- 메시지 그리기
+function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; }
+
+function renderParts(container, parts, live) {
+  container.innerHTML = "";
+  container.appendChild(el("div", "who", "JARVIS"));
+  let steps = null;
+  const answers = {};
+  for (const p of parts) if (p.type === "answer") answers[p.id] = p.ok;
+  for (const p of parts) {
+    if (p.type === "info") {
+      if (!steps) { steps = el("details", "steps"); steps.appendChild(el("summary")); container.appendChild(steps); }
+      steps.appendChild(el("div", "", "· " + esc(p.text)));
+      steps.querySelector("summary").textContent = `작업 과정 ${steps.children.length - 1}단계`;
+      continue;
+    }
+    steps = null;
+    if (p.type === "say") container.appendChild(el("div", "md", md(p.text)));
+    else if (p.type === "notice") container.appendChild(el("div", "notice", esc(p.text)));
+    else if (p.type === "todos") container.appendChild(el("div", "todos", "📋 할 일\n" + esc(p.text)));
+    else if (p.type === "error") container.appendChild(el("div", "error", "⚠ " + esc(p.text)));
+    else if (p.type === "diff") {
+      const lines = p.text.split("\n").slice(0, 120).map((l) => {
+        const c = l.startsWith("+") ? "add" : l.startsWith("-") ? "rem" : "";
+        return `<span class="${c}">${esc(l)}</span>`;
+      }).join("\n");
+      container.appendChild(el("div", "notice", "🛠 " + esc(p.title)));
+      container.appendChild(el("div", "diff", lines));
+    } else if (p.type === "confirm") {
+      const box = el("div", "confirm" + (p.danger ? " danger" : ""));
+      box.appendChild(el("div", "", `<b>${p.danger ? "⚠ 위험할 수 있는 작업" : "확인이 필요합니다"}</b> — ${esc(p.question)}`));
+      if (p.detail) box.appendChild(el("pre", "", esc(p.detail)));
+      if (p.id in answers) box.appendChild(el("div", "result", answers[p.id] ? "✔ 허용함" : "✖ 거절함"));
+      else if (live) {
+        const yes = el("button", "yes", "허용"), no = el("button", "no", "거절");
+        yes.onclick = () => answer(p.id, true, box); no.onclick = () => answer(p.id, false, box);
+        box.append(yes, no);
+      }
+      container.appendChild(box);
+    }
+  }
+  if (live) container.appendChild(el("div", "thinking", "생각하는 중"));
+}
+
+async function answer(id, ok, box) {
+  box.querySelectorAll("button").forEach((b) => b.disabled = true);
+  await api("/api/confirm", { job: jobId, id, ok });
+}
+
+function addUser(text) {
+  const row = el("div", "row user"); row.appendChild(el("div", "bubble")).textContent = text;
+  $("messages").appendChild(row); return row;
+}
+function addAssistant(parts, live) {
+  const row = el("div", "row assistant"); renderParts(row, parts, live);
+  $("messages").appendChild(row); return row;
+}
+function scrollDown(force) {
+  const m = $("messages");
+  if (force || m.scrollHeight - m.scrollTop - m.clientHeight < 200) m.scrollTop = m.scrollHeight;
+}
+
+function showEmpty() {
+  $("messages").innerHTML = `<div class="empty"><h1>무엇을 도와드릴까요?</h1>
+    <div>코딩, 검색, 파일 작업, 공부까지 내 컴퓨터에서 직접 합니다.</div>
+    <div class="examples">
+      <button>작업 폴더에 있는 파일 구조 설명해줘</button>
+      <button>1부터 100까지 소수를 출력하는 파이썬 코드 만들고 실행해봐</button>
+      <button>오늘 인공지능 뉴스 검색해서 요약해줘</button>
+    </div></div>`;
+  $("messages").querySelectorAll(".examples button").forEach((b) => b.onclick = () => { $("input").value = b.textContent; send(); });
+}
+
+// ---------- 대화 목록
+async function refreshState() {
+  try {
+    const s = await api("/api/state");
+    $("banner").style.display = s.error ? "block" : "none";
+    $("banner").textContent = s.error ? "⚠ " + s.error : "";
+    $("model").textContent = "두뇌: " + s.model;
+    if (document.activeElement !== $("workdir")) $("workdir").value = s.workdir;
+    $("mode").value = s.mode;
+    $("stats").textContent = `지식 ${s.stats.notes}개 · 공부 주제 ${s.stats.topics}개`;
+    const list = $("chats"); list.innerHTML = "";
+    for (const c of s.chats) {
+      const item = el("div", "chat-item" + (c.id === chatId ? " active" : ""));
+      item.appendChild(el("span")).textContent = c.title;
+      const del = el("button", "del", "✕"); del.title = "삭제";
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        if (!confirm(`'${c.title}' 대화를 삭제할까요?`)) return;
+        await api("/api/delete", { id: c.id });
+        if (c.id === chatId) { chatId = null; localStorage.removeItem("jarvis-chat"); showEmpty(); }
+        refreshState();
+      };
+      item.appendChild(del);
+      item.onclick = () => openChat(c.id);
+      list.appendChild(item);
+    }
+    if (s.busy && !busy && s.job) resume(s.job);  // 새로고침해도 진행 중인 작업을 이어서 보여 줌
+    return s;
+  } catch (e) {
+    $("banner").style.display = "block";
+    $("banner").textContent = "⚠ JARVIS에 연결할 수 없습니다. 다시 연결하는 중… (JARVIS 창이 꺼졌다면 다시 실행하세요)";
+    setTimeout(refreshState, 2000);
+  }
+}
+
+async function openChat(id) {
+  if (busy) return;
+  chatId = id; localStorage.setItem("jarvis-chat", id);
+  try {
+    const d = await api("/api/chat?id=" + id);
+    $("messages").innerHTML = "";
+    if (!d.display.length) showEmpty();
+    for (const m of d.display) m.role === "user" ? addUser(m.text) : addAssistant(m.parts, false);
+    scrollDown(true);
+  } catch (e) { chatId = null; localStorage.removeItem("jarvis-chat"); showEmpty(); }
+  refreshState();
+}
+
+async function newChat() {
+  if (busy) return;
+  const { id } = await api("/api/new", {});
+  chatId = id; localStorage.setItem("jarvis-chat", id);
+  showEmpty(); refreshState(); $("input").focus();
+}
+
+// ---------- 보내기 / 받기
+function setBusy(b) {
+  busy = b;
+  $("send").textContent = b ? "중지" : "전송";
+  $("send").classList.toggle("stop", b);
+}
+
+async function send() {
+  if (busy) { stopRequested = true; await api("/api/stop", {}); return; }
+  const text = $("input").value.trim();
+  if (!text) return;
+  if (!chatId) { const { id } = await api("/api/new", {}); chatId = id; localStorage.setItem("jarvis-chat", id); }
+  if ($("messages").querySelector(".empty")) $("messages").innerHTML = "";
+  $("input").value = ""; autosize();
+  addUser(text);
+  try {
+    const { job } = await api("/api/send", { chat_id: chatId, text });
+    await follow(job, addAssistant([], true));
+  } catch (e) {
+    addAssistant([{ type: "error", text: e.message }], false);
+  }
+  refreshState();
+}
+
+function resume(job) {
+  follow(job, addAssistant([], true));
+}
+
+async function follow(job, row) {
+  jobId = job; setBusy(true); stopRequested = false; scrollDown(true);
+  let events = [];
+  while (true) {
+    let r;
+    try { r = await api(`/api/poll?job=${job}&since=${events.length}`); }
+    catch (e) { await new Promise((ok) => setTimeout(ok, 1500)); if (e.status === 404) break; continue; }
+    if (r.events.length) { events = events.concat(r.events); renderParts(row, events, !r.done); scrollDown(); }
+    if (r.done) break;
+    await new Promise((ok) => setTimeout(ok, 400));
+  }
+  renderParts(row, events, false);
+  if (!events.some((e) => e.type === "say" || e.type === "error" || e.type === "notice"))
+    row.appendChild(el("div", "notice", stopRequested ? "(중지했습니다)" : "(답변 없음)"));
+  setBusy(false); jobId = null; scrollDown();
+}
+
+// ---------- 입력창, 설정
+function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; }
+$("input").addEventListener("input", autosize);
+$("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+$("send").onclick = send;
+$("newchat").onclick = newChat;
+$("mode").onchange = () => api("/api/settings", { mode: $("mode").value }).then(refreshState);
+$("workdir").addEventListener("keydown", async (e) => {
+  if (e.key !== "Enter") return;
+  try { await api("/api/settings", { workdir: $("workdir").value }); $("workdir").blur(); }
+  catch (err) { alert(err.message); }
+  refreshState();
+});
+
+(async () => {
+  if (chatId) await openChat(chatId); else { showEmpty(); await refreshState(); }
+  setInterval(() => { if (!busy) refreshState(); }, 15000);
+})();
+</script>
+</body>
+</html>

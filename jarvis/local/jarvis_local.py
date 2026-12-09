@@ -78,8 +78,46 @@ VERSIONS_DIR = DB_PATH.parent / "versions"  # 자기 수정 전 백업과 변경
 HTTP_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; JarvisLocal/1.0)"}
 
 
+YES = ("y", "yes", "ㅛ", "네", "예", "응")
+
+
+class ConsoleUI:
+    """터미널 화면. 웹 화면(web_ui.py)은 같은 메서드를 가진 다른 UI로 바꿔 끼운다."""
+
+    def say(self, text: str) -> None:  # JARVIS의 말
+        print(f"\n\033[36mJARVIS:\033[0m {text}", flush=True)
+
+    def info(self, msg: str) -> None:  # 작업 과정 (도구 실행 등)
+        print(f"\033[90m  · {msg}\033[0m", flush=True)
+
+    def notice(self, text: str) -> None:  # 진행 상황 알림 (목표 모드, 공부 등)
+        print(text, flush=True)
+
+    def todos(self, text: str) -> None:
+        print("\n\033[34m📋 할 일\033[0m\n" + "\n".join(f"   {t}" for t in text.splitlines()), flush=True)
+
+    def diff(self, title: str, diff: str) -> None:
+        print(f"\n\033[35m[{title}]\033[0m")
+        for line in diff.splitlines()[:80]:
+            color = "\033[32m" if line.startswith("+") else "\033[31m" if line.startswith("-") else "\033[90m"
+            print(f"{color}{line}\033[0m")
+
+    def confirm(self, question: str, detail: str = "", danger: bool = False) -> bool:
+        if detail:
+            print(f"\n\033[33m[{'⚠ 위험할 수 있음' if danger else '승인 필요'}] {detail}\033[0m")
+        return input(f"{question} (y/n) ").strip().lower() in YES
+
+
+UI = ConsoleUI()
+
+
+def set_ui(ui) -> None:
+    global UI
+    UI = ui
+
+
 def log(msg: str) -> None:
-    print(f"\033[90m  · {msg}\033[0m", flush=True)
+    UI.info(msg)
 
 
 def clip(text: str, n: int) -> str:
@@ -138,7 +176,7 @@ class Brain:
     def __init__(self, llm: Ollama):
         self.llm = llm
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(DB_PATH)
+        self.db = sqlite3.connect(DB_PATH, check_same_thread=False)  # 웹 화면은 작업을 별도 스레드에서 실행
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS notes (
@@ -294,7 +332,7 @@ class Learner:
             log(f"새 주제를 스스로 추가함: {sub}")
 
     def learn_topic(self, topic: str) -> int:
-        print(f"\n📚 공부 중: {topic}")
+        UI.notice(f"\n📚 공부 중: {topic}")
         added = 0
         for query in self.make_queries(topic):
             log(f"검색: {query}")
@@ -318,13 +356,13 @@ class Learner:
                 log(f"기억함: {note.get('title', res['title'])}")
         self.brain.touch_topic(topic)
         self.explore(topic)
-        print(f"✅ '{topic}' 공부 완료: 새 지식 {added}개")
+        UI.notice(f"✅ '{topic}' 공부 완료: 새 지식 {added}개")
         return added
 
     def learn_all(self) -> None:
         topics = self.brain.topics()
         if not topics:
-            print("공부할 주제가 없습니다. 먼저 추가하세요:  python jarvis_local.py topic add \"주제\"")
+            UI.notice("공부할 주제가 없습니다. 먼저 추가하세요:  python jarvis_local.py topic add \"주제\"")
             return
         for name, _, _ in topics:  # 오래전에 공부한 주제부터
             try:
@@ -614,6 +652,7 @@ class Assistant:
         self.todos = ""
         self.messages = [{"role": "system", "content": SYSTEM}]
         self.restart_pending = False  # 자기 코드가 바뀌어 재시작이 필요한지
+        self.cancel = False  # 화면에서 '중지'를 누르면 True
 
     def confirm(self, question: str) -> bool:
         """auto/safe 모드는 자동 승인, ask 모드는 사용자에게 묻는다."""
@@ -621,7 +660,7 @@ class Assistant:
             return True
         if not self.interactive:
             return False
-        return input(f"{question} (y/n) ").strip().lower() in ("y", "yes", "ㅛ", "네", "예", "응")
+        return UI.confirm(question)
 
     def approve(self, name: str, args: dict) -> bool:
         if name not in NEEDS_APPROVAL or self.mode == "auto":
@@ -636,8 +675,7 @@ class Assistant:
             detail = f"{args.get('name')} {args.get('args', '')}"
         else:
             detail = args.get("command") or f"{args.get('path')}\n{str(args.get('content', ''))[:300]}"
-        print(f"\n\033[33m[{'⚠ 위험할 수 있음' if danger else '승인 필요'}] {name}: {detail}\033[0m")
-        return input("실행할까요? (y/n) ").strip().lower() in ("y", "yes", "ㅛ", "네", "예", "응")
+        return UI.confirm("실행할까요?", f"{name}: {detail}", danger)
 
     def run_tool(self, name: str, args: dict) -> str:
         try:
@@ -669,7 +707,7 @@ class Assistant:
                 return grep_files(args["pattern"], args.get("path", "."), args.get("glob", "**/*"))
             if name == "todo_write":
                 self.todos = args["todos"].strip()
-                print("\n\033[34m📋 할 일\033[0m\n" + "\n".join(f"   {t}" for t in self.todos.splitlines()))
+                UI.todos(self.todos)
                 return "할 일 목록을 갱신했습니다."
 
             if name == "write_file":
@@ -720,10 +758,7 @@ class Assistant:
         if not ok:
             return f"적용 안 함: {msg}"
         diff = "".join(difflib.unified_diff(src.splitlines(True), cand.splitlines(True), "현재", "변경 후", n=2))
-        print(f"\n\033[35m[자기 코드 수정] {reason}\033[0m")
-        for line in diff.splitlines()[:80]:
-            color = "\033[32m" if line.startswith("+") else "\033[31m" if line.startswith("-") else "\033[90m"
-            print(f"{color}{line}\033[0m")
+        UI.diff(f"자기 코드 수정: {reason}", diff)
         if not self.confirm("이 변경을 적용할까요?"):
             return "사용자가 이 코드 변경을 승인하지 않았습니다."
         backup = backup_self()
@@ -770,7 +805,7 @@ class Assistant:
 
     def maybe_restart(self) -> None:
         if self.restart_pending:
-            print("\n🔄 내 코드가 바뀌어서 새 버전으로 재시작합니다. (대화 내용은 초기화, 지식은 유지)")
+            UI.notice("\n🔄 내 코드가 바뀌어서 새 버전으로 재시작합니다. (대화 내용은 초기화, 지식은 유지)")
             os.execv(sys.executable, [sys.executable, str(SELF_PATH), *sys.argv[1:]])
 
     def improve(self, request: str, rounds: int = 3) -> bool:
@@ -791,14 +826,18 @@ class Assistant:
         messages.append({"role": "user", "content": content})
 
         final, trace = "", []
+        self.cancel = False
         for _ in range(max_steps):  # 도구 사용 반복 상한
+            if self.cancel:
+                UI.notice("(사용자가 중단했습니다.)")
+                return final or "(중단됨)", trace
             self.compact(messages)
             msg = self.llm.chat(messages, TOOLS)
             messages.append(msg)
             text = strip_think(msg.get("content", ""))
             if text:
                 final = text
-                print(f"\n\033[36mJARVIS:\033[0m {text}")
+                UI.say(text)
             calls = msg.get("tool_calls") or []
             if not calls:
                 return final, trace
@@ -814,12 +853,12 @@ class Assistant:
                     result = "사용자가 승인하지 않았습니다."
                 trace.append(f"[{name}] {json.dumps(args, ensure_ascii=False)[:200]}\n→ {clip(result, 800)}")
                 messages.append({"role": "tool", "tool_name": name, "content": clip(result, TOOL_OUTPUT_CHARS)})
-        print("\n(작업 단계가 너무 많아 멈췄습니다.)")
+        UI.notice("\n(작업 단계가 너무 많아 멈췄습니다.)")
         return final or "(단계 상한에 도달해 중간에 멈춤)", trace
 
     # ------------------------------------------------------------ 목표 모드 (스스로 개선)
     def pursue_goal(self, goal: str, max_rounds: int = 5, allow_self_improve: bool = True) -> bool:
-        print(f"\n🎯 목표: {goal}")
+        UI.notice(f"\n🎯 목표: {goal}")
         lessons = self.brain.search(goal, k=5, min_score=0.3, topic=LESSON_TOPIC)
         lesson_text = "\n".join(f"- {h['content']}" for h in lessons) or "(없음)"
         if lessons:
@@ -828,12 +867,14 @@ class Assistant:
         criteria = parse_json_list(self.llm.ask(
             f"목표: {goal}\n\n이 목표가 달성됐는지 확인할 수 있는 구체적이고 검증 가능한 성공 기준 2~4개를 만들어라. "
             '반드시 JSON 배열만 출력: ["기준1", ...]')) or [goal]
-        print("성공 기준:\n" + "\n".join(f"  {i+1}. {c}" for i, c in enumerate(criteria)))
+        UI.notice("성공 기준:\n" + "\n".join(f"  {i+1}. {c}" for i, c in enumerate(criteria)))
 
         history = []  # 시도별 (결과 요약, 반성)
         gaps = []  # 목표에 필요했지만 내 코드에 없던 기능
         for rnd in range(1, max_rounds + 1):
-            print(f"\n━━ 시도 {rnd}/{max_rounds} ━━")
+            if getattr(self, "cancel", False):
+                return False
+            UI.notice(f"\n━━ 시도 {rnd}/{max_rounds} ━━")
             past = "\n\n".join(
                 f"[시도 {i+1}] 결과: {h['result']}\n부족한 점: {h['missing']}\n개선 방법: {h['improve']}"
                 for i, h in enumerate(history)) or "(첫 시도)"
@@ -861,16 +902,16 @@ class Assistant:
             )) or {"achieved": False, "score": 0, "missing": "평가 실패", "improve": "다른 접근 시도", "lesson": ""}
 
             achieved = verdict.get("achieved") is True or str(verdict.get("achieved")).lower() == "true"
-            print(f"\n📝 자기 평가: {'달성' if achieved else '미달성'} (점수 {verdict.get('score')}/10)")
+            UI.notice(f"\n📝 자기 평가: {'달성' if achieved else '미달성'} (점수 {verdict.get('score')}/10)")
             if not achieved:
-                print(f"   부족한 점: {verdict.get('missing')}\n   개선 방법: {verdict.get('improve')}")
+                UI.notice(f"   부족한 점: {verdict.get('missing')}\n   개선 방법: {verdict.get('improve')}")
             if verdict.get("lesson"):
                 self.brain.add_note(verdict["lesson"], topic=LESSON_TOPIC, title=f"목표: {goal[:50]}")
                 log(f"교훈 저장: {verdict['lesson']}")
             if verdict.get("capability_gap"):
                 gaps.append(str(verdict["capability_gap"]))
             if achieved:
-                print(f"\n✅ 목표 달성 ({rnd}번째 시도)")
+                UI.notice(f"\n✅ 목표 달성 ({rnd}번째 시도)")
                 try:
                     score = float(verdict.get("score", 0))
                 except (TypeError, ValueError):
@@ -882,13 +923,13 @@ class Assistant:
             history.append({"result": clip(report, 600), "missing": verdict.get("missing", ""),
                             "improve": verdict.get("improve", "")})
 
-        print(f"\n❌ {max_rounds}번 시도했지만 목표를 완전히 달성하지 못했습니다. 배운 교훈은 저장했습니다.")
+        UI.notice(f"\n❌ {max_rounds}번 시도했지만 목표를 완전히 달성하지 못했습니다. 배운 교훈은 저장했습니다.")
         if allow_self_improve and gaps:
             need = gaps[-1]
-            print(f"\n🛠  부족했던 기능: {need}")
+            UI.notice(f"\n🛠  부족했던 기능: {need}")
             if self.confirm("내 코드를 고쳐서 이 기능을 추가하고 다시 도전할까요?"):
                 if self.improve(need):
-                    print("기능을 추가했습니다. 새 코드로 재시작한 뒤 같은 목표를 다시 시키면 됩니다.")
+                    UI.notice("기능을 추가했습니다. 새 코드로 재시작한 뒤 같은 목표를 다시 시키면 됩니다.")
         return False
 
     def loop(self) -> None:
@@ -1070,6 +1111,16 @@ def brain_command(action: str, model: str | None) -> None:
         print(f"두뇌를 교체했습니다: {current} → {model}  (되돌리기: brain rollback)")
 
 
+def set_workdir(path: str) -> str:
+    """작업 폴더를 바꾸고 시스템 프롬프트(환경 정보, JARVIS.md)를 새로 만든다."""
+    global SYSTEM
+    os.chdir(Path(path).expanduser())
+    SYSTEM = SYSTEM.split("# 환경")[0] + (
+        f"# 환경\n{platform.system()} {platform.release()}, 작업 폴더: {os.getcwd()}, "
+        f"날짜: {datetime.now():%Y-%m-%d}") + project_instructions()
+    return os.getcwd()
+
+
 # ---------------------------------------------------------------- CLI
 def main() -> None:
     ap = argparse.ArgumentParser(description="JARVIS Local - 스스로 공부하는 로컬 AI 비서")
@@ -1101,11 +1152,7 @@ def main() -> None:
         return
     mode = "auto" if opts.auto else opts.mode
     if opts.dir:
-        os.chdir(Path(opts.dir).expanduser())
-        global SYSTEM
-        SYSTEM = SYSTEM.split("# 환경")[0] + (
-            f"# 환경\n{platform.system()} {platform.release()}, 작업 폴더: {os.getcwd()}, "
-            f"날짜: {datetime.now():%Y-%m-%d}") + project_instructions()
+        set_workdir(opts.dir)
     if opts.cmd == "rollback":
         print(rollback_self())
         return
