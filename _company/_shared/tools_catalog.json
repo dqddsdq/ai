@@ -233,6 +233,24 @@
         "API 키 만들 때 한 번만 보여주는 시크릿 키 복사",
         "여기 붙여넣기"
       ]
+    },
+    {
+      "id": "claude_oauth_token",
+      "name": "Claude Code 장기 로그인 토큰",
+      "type": "api_key",
+      "env": "CLAUDE_CODE_OAUTH_TOKEN",
+      "signup": "https://claude.ai",
+      "teams": [
+        "trader"
+      ],
+      "free": true,
+      "desc": "Claude 로그인이 자꾸 만료될 때 — 앱이 사람 없이도 Claude 를 계속 쓰게 하는 토큰 (1년짜리). 채팅에 붙이지 말고 여기에만",
+      "steps": [
+        "PC 에서 명령 프롬프트(cmd) 열기",
+        "claude setup-token 입력 → 브라우저에서 로그인 허용",
+        "화면에 나온 토큰(sk-ant-oat…) 복사",
+        "여기 붙여넣기 → 앱 껐다 켜기"
+      ]
     }
   ]
 }
