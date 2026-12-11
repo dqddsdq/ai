@@ -912,10 +912,12 @@ def 코인_실전은_출금없고_봇수량만():
             os.environ["COINONE_ACCESS_TOKEN"] = "t"; os.environ["COINONE_SECRET_KEY"] = "s"
             c = {"coin_live": True, "coin_live_budget_krw": 10000, "coin_live_strat": "auto", "coin_live_max_loss_pct": 5}
             st_ = {"id": "S2", "name": "t", "tp": 0.6, "sl": 0.5, "trail": 9.0, "hold": 15, "time_min": 8}
-            rows = [{"id": "S2", "name": "t", "n": 12, "avg": -0.3, "recent": -0.3, "edge": -0.4}, {"id": "O1", "name": "o", "n": 10, "avg": 0.4, "recent": 0.4, "edge": 0.3}]
+            rows = [{"id": "S2", "name": "t", "n": 30, "avg": -0.3, "recent": -0.3, "edge": -0.4}, {"id": "O1", "name": "o", "n": 10, "avg": 0.4, "recent": 0.4, "edge": 0.3}]
             tk = {"xrp": {"ask": 1000.0, "bid": 999.0, "last": 1000.0}}
             assert not coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "가상에서 지는 전략인데 실전 매수"
-            assert coinlive.pick(c, [{"id": "S2", "name": "t", "n": 0}, {"id": "O1", "name": "o", "n": 0}])[0] == ["S2", "O1"], "기록 없으면 바로 시작"
+            assert coinlive.pick(c, [{"id": "S2", "name": "t", "n": 0}, {"id": "O1", "name": "o", "n": 0}])[0] == [], "기록 없으면 실전 쉼"
+            assert coinlive.pick(c, rows)[0] == [], "30건 안 된 플러스(O1)·지는 전략(S2)은 실전 안 따라 함"
+            assert coinlive.pick(c, [{"id": "E1", "name": "e", "n": 40, "avg": 0.1, "recent": -0.1, "edge": 0.2}])[0] == [], "요즘 지면 제외"
             rows[0].update(avg=0.5, recent=0.5, edge=0.2)
             assert coinlive.on_signal(c, "S2", "xrp", {}, st_, tk, rows), "증명된 전략인데 안 삼"
             assert coinlive._fmt(9950, 0) == "9950" and coinlive._fmt(0.5000, 8) == "0.5", "숫자 글자 변환"

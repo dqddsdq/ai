@@ -2,7 +2,7 @@
 
 - 부를 수 있는 주소는 ALLOWED 셋뿐: 주문 넣기 · 주문 조회 · 잔고 조회 — ❌ 출금·입출금·주소 관련 코드는 아예 없음 (selftest 검사)
 - 돈: 계좌 원화(현금)만 · 빌려서 사는 것 없음 · coin_live_budget_krw 0 = 원화 전부, 숫자 = 그 원 안에서만 · 한 번에 최소 5,000원 (코인원 최소 주문)
-- 무엇을 사나: 🤖 자동 = 지금 가상에서 잘하는 상위 3 전략(최근 30건)이 살 때 같이 삼 · 기록이 없으면 잦은 매매·호가 전략으로 바로 시작
+- 무엇을 사나: 🤖 자동 = 지금 가상에서 잘하는 상위 3 전략(최근 30건)이 살 때 같이 삼 · 가상 30건↑ 수수료 빼고 플러스인 전략만 (없으면 실전 쉼)
   · 실전에서 5건↑ 최근 평균이 − 인 전략은 실전에선 뺌 (실전 결과로 배움) — 또는 사장님이 고른 전략
 - 파는 것: 봇이 산 수량만 (사장님이 따로 가진 코인은 절대 안 건드림) · 1초마다 그 전략 규칙(익절·손절·수익 지키기·시간 손절)
 - 멈춤: 기본은 없음 (사장님 요청) · coin_live_max_loss_pct 를 넣으면 그 % 넘게 잃은 날은 새로 안 삼 + 3연속 손해 1시간 쉼
@@ -153,6 +153,7 @@ def load() -> dict:
 
 
 TOP_K = 3
+MIN_PROOF = 30      # 실전 따라 하려면 가상 거래 최소 건수
 
 
 def live_stat(d: dict) -> dict:
@@ -172,13 +173,14 @@ def pick(c: dict, rows: list[dict], d: dict | None = None) -> tuple[list[str], s
     ls = live_stat(d or load())
     bad_live = {k for k, v in ls.items() if len(v) >= 5 and sum(v[-10:]) / len(v[-10:]) < 0}   # 실전 최근 10건 평균 − → 실전 제외
     pool = [r for r in rows if r["id"] not in ("R0", "R1") and not r.get("retired") and r["id"] not in bad_live]
-    scored = [r for r in pool if r.get("n", 0) >= 3 and (r.get("recent") if r.get("recent") is not None else r.get("avg", 0)) > 0
-              and (r.get("edge") is None or r["edge"] > -0.05)]
+    # ✅ 검증된 전략만: 가상 MIN_PROOF 건↑ · 수수료 뺀 전체 평균 +  · 최근 30건도 + · 대조군보다 나쁘지 않음
+    scored = [r for r in pool if r.get("n", 0) >= MIN_PROOF and float(r.get("avg") or 0) > 0
+              and (r.get("recent") is None or r["recent"] > 0) and (r.get("edge") is None or r["edge"] > 0)]
     scored.sort(key=lambda r: -(r.get("recent") if r.get("recent") is not None else r["avg"]))
     ids = [r["id"] for r in scored[:TOP_K]]
-    if not ids:   # 아직 기록이 없으면 잦은 매매·호가 전략으로 바로 시작 (실전 결과로 다시 배움)
-        ids = [x for x in ("S2", "O1") if x not in bad_live and any(r["id"] == x and not r.get("retired") for r in rows)]
-        return ids, "🤖 자동: 아직 가상 기록이 적어서 잦은 매매·호가 전략으로 시작" + (f" (실전에서 진 전략 제외: {', '.join(sorted(bad_live))})" if bad_live else "")
+    if not ids:   # 검증된 전략이 없으면 실전은 쉼 (가상으로 계속 배움 · 예전엔 지는 전략으로라도 샀음)
+        return [], (f"🤖 자동: 가상 {MIN_PROOF}건↑ · 수수료 빼고 플러스인 전략이 아직 없어 실전은 쉬어요 (가상으로 계속 배움)"
+                    + (f" · 실전에서 진 전략 제외: {', '.join(sorted(bad_live))}" if bad_live else ""))
     names = {r["id"]: r["name"] for r in rows}
     return ids, "🤖 자동: 지금 잘하는 " + " · ".join(names.get(i, i) for i in ids) + (f" (실전에서 진 전략 제외: {', '.join(sorted(bad_live))})" if bad_live else "")
 
