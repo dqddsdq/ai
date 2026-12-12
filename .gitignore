@@ -8,3 +8,4 @@ node_modules/
 .cache/
 Thumbs.db
 auto_mouse/*.zip
+auto_mouse/dist/
