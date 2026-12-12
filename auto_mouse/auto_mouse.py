@@ -3,6 +3,7 @@
 - 순서 칸에 쉼표로 적기: 예) 클릭, a, b, space   (또는 [키 추가] 누르고 원하는 키 누르기)
 - F6 : 시작 / 정지 (버튼으로 시작하면 3초 뒤 시작)
 - 오토 창이 선택돼 있거나 커서가 창 위에 있으면 누르지 않음
+- 게임 인식용: SendInput + 스캔코드로 입력, 누름 시간(ms) 설정 가능
 """
 import ctypes
 import threading
@@ -19,6 +20,35 @@ winmm = ctypes.WinDLL("winmm")
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetAncestor.restype = wintypes.HWND
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+
+
+# ---------- SendInput ----------
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x0001, 0x0002, 0x0008
+
+
+def send(inp):
+    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 # ---------- 이름 → 동작 ----------
 MOUSE = {  # 이름: (down 플래그, up 플래그)
@@ -59,13 +89,16 @@ def parse(text):
     return steps
 
 
-def press(step, down):
+def make_inputs(step):
+    """동작 하나를 (누름, 뗌) INPUT 두 개로 미리 만들어 둠"""
     kind, val = step
     if kind == "mouse":
-        user32.mouse_event(val[0] if down else val[1], 0, 0, 0, 0)
-    else:
-        flags = (0 if down else 0x0002) | (0x0001 if val in EXTENDED else 0)
-        user32.keybd_event(val, user32.MapVirtualKeyW(val, 0), flags, 0)
+        return tuple(INPUT(type=0, mi=MOUSEINPUT(dwFlags=f)) for f in val)
+    # 게임은 가상키보다 스캔코드(하드웨어 키 번호)를 읽는 경우가 많음
+    scan = user32.MapVirtualKeyW(val, 0)
+    ext = KEYEVENTF_EXTENDEDKEY if val in EXTENDED else 0
+    return tuple(INPUT(type=1, ki=KEYBDINPUT(wScan=scan, dwFlags=KEYEVENTF_SCANCODE | ext | up))
+                 for up in (0, KEYEVENTF_KEYUP))
 
 
 # ---------- 반복 실행 ----------
@@ -86,9 +119,10 @@ def blocked(step):
     return False
 
 
-def run_loop(steps, period):
+def run_loop(steps, period, hold=0.0):
+    """steps를 순서대로 반복. hold초 동안 누르고 있다가 뗌 (게임은 한 프레임 이상 눌러야 인식)"""
     now = time.perf_counter
-    hold = min(period * 0.5, 0.03)  # 게임이 인식하도록 잠깐 누르고 있기 (최대 30ms)
+    inputs = [make_inputs(st) for st in steps]
 
     def wait_until(t):
         while (left := t - now()) > 0:
@@ -98,12 +132,13 @@ def run_loop(steps, period):
     next_t = now()
     i = 0
     while running.is_set():
-        step = steps[i]
+        step, (down, up) = steps[i], inputs[i]
         i = (i + 1) % len(steps)
         if not blocked(step):
-            press(step, True)
-            wait_until(now() + hold)
-            press(step, False)
+            send(down)
+            if hold:
+                wait_until(now() + hold)
+            send(up)
         next_t += period
         if now() - next_t > 0.05:  # 밀리면 몰아치지 않고 기준을 새로 잡음
             next_t = now()
@@ -142,6 +177,11 @@ def main():
         except ValueError:
             rate = 20
         rate_var.set(f"{rate:g}")
+        try:
+            hold_ms = min(max(float(hold_var.get()), 0), 1000)
+        except ValueError:
+            hold_ms = 20
+        hold_var.set(f"{hold_ms:g}")
         set_msg(f"{len(steps)}개 동작 반복")
         if delay > 0:
             btn.config(text=f"{delay}초 뒤 시작... (취소: F6)")
@@ -151,7 +191,7 @@ def main():
         running.set()
         winmm.timeBeginPeriod(1)  # 타이머 해상도 1ms (기본 약 15.6ms)
         btn.config(text="실행 중 - 정지 (F6)")
-        threading.Thread(target=run_loop, args=(steps, 1 / rate), daemon=True).start()
+        threading.Thread(target=run_loop, args=(steps, 1 / rate, hold_ms / 1000), daemon=True).start()
 
     def toggle(delay=0):
         if running.is_set() or pending[0]:
@@ -163,7 +203,7 @@ def main():
         set_msg("추가할 키를 누르세요...")
         add_btn.config(state="disabled")
         cap = tk.Frame(root)  # 키 입력을 받을 빈 위젯 (입력칸·버튼에 키가 들어가지 않게)
-        cap.grid(row=5, column=0)
+        cap.grid(row=6, column=0)
         root.focus_force()
         cap.focus_set()
 
@@ -213,10 +253,16 @@ def main():
     rate_var = tk.StringVar(value="20")
     tk.Entry(root, textvariable=rate_var, width=7).grid(row=2, column=1, sticky="w")
 
+    tk.Label(root, text="누름 시간 (ms)").grid(row=3, column=0, padx=8, pady=(0, 6), sticky="w")
+    hold_var = tk.StringVar(value="20")
+    tk.Entry(root, textvariable=hold_var, width=7).grid(row=3, column=1, sticky="w", pady=(0, 6))
+    tk.Label(root, text="게임 20~50 / 최고속도 0", fg="gray50").grid(
+        row=3, column=1, columnspan=2, sticky="e", padx=8, pady=(0, 6))
+
     btn = tk.Button(root, text="시작 (F6)", width=30, command=lambda: toggle(DELAY))
-    btn.grid(row=3, column=0, columnspan=3, padx=8, pady=(2, 4))
+    btn.grid(row=4, column=0, columnspan=3, padx=8, pady=(2, 4))
     msg = tk.Label(root, text="", fg="gray25")
-    msg.grid(row=4, column=0, columnspan=3, pady=(0, 6))
+    msg.grid(row=5, column=0, columnspan=3, pady=(0, 6))
 
     root.bind("<Configure>", update_rect)
     root.after(100, update_rect)

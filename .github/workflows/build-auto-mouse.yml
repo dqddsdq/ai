@@ -22,7 +22,7 @@ jobs:
         working-directory: auto_mouse
         run: |
           pip install pyinstaller
-          pyinstaller --onefile --noconsole --name AutoMouse auto_mouse.py
+          pyinstaller --onefile --noconsole --uac-admin --name AutoMouse auto_mouse.py
       - name: Click test
         working-directory: auto_mouse
         run: python ci_click_test.py

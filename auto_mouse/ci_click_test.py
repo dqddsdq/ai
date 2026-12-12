@@ -29,7 +29,7 @@ def go():
     am.user32.SetCursorPos(root.winfo_rootx() + 150, root.winfo_rooty() + 150)
     am.own_hwnd[0] = 0  # 테스트 창은 '오토 창'이 아님
     am.running.set()
-    threading.Thread(target=am.run_loop, args=(am.parse("클릭, a, b"), 1 / 100), daemon=True).start()
+    threading.Thread(target=am.run_loop, args=(am.parse("클릭, a, b"), 1 / 100, 0.002), daemon=True).start()
     root.after(1000, finish)
 
 
