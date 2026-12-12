@@ -9,3 +9,4 @@ node_modules/
 Thumbs.db
 auto_mouse/*.zip
 auto_mouse/dist/
+__pycache__/
