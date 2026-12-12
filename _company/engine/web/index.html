@@ -2492,7 +2492,7 @@ async function renderPc() {
 document.querySelectorAll("#view-pc [data-pc]").forEach(b => b.onclick = async () => {
   if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
   const r = await api("/api/pc", { action: b.dataset.pc });
-  if (!r.ok) alert(r.message || "실패");
+  if (!r.ok) alert(r.message === "모르는 작업" ? "앱이 아직 옛 코드로 돌고 있어요 — 검은 창(앱)을 닫고 '자동매매 AI' 바로가기로 다시 켜 주세요" : (r.message || "실패"));
   pcLast = ""; renderPc();
 });
 document.querySelectorAll("#pc-as-seg button").forEach(b => b.onclick = async () => {
