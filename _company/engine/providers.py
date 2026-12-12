@@ -381,7 +381,9 @@ def _chat_claudecode(spec, system, messages, on_text, effort, web, images=(), ti
         raise ProviderError(f"Claude Code 가 {int(limit)}초 안에 답하지 않았어요. {err}".strip())
     if proc.returncode != 0 or is_error:
         detail = err or (final if is_error else "") or locals().get("text", "")[-300:] or "메시지 없음"
-        raise ProviderError(f"Claude Code 오류 (코드 {proc.returncode}): {detail}")
+        hint = (" → 🔑 해결: 왼쪽 '이 PC' 화면 → 'Claude 다시 로그인' 버튼"
+                if any(w in str(detail).lower() for w in ("authenticate", "login", "auth login", "oauth", "unauthorized")) else "")
+        raise ProviderError(f"Claude Code 오류 (코드 {proc.returncode}): {detail}{hint}")
     return (final or text).strip()
 
 

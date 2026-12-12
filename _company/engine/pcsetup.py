@@ -209,6 +209,28 @@ def _fix(say, restart=None) -> bool:
     return ok
 
 
+# ---------- Claude 다시 로그인 ----------
+
+def _claude_login(say) -> bool:
+    """앱이 쓰는 claude 로 새 창에서 로그인 (PATH 에 없어도 · 브라우저에서 승인)"""
+    from .providers import claude_cli
+    exe = claude_cli()
+    if not exe:
+        say("⚠️ 이 PC 에서 Claude Code 를 못 찾았어요 — PowerShell 에서 설치: irm https://claude.ai/install.ps1 | iex")
+        return False
+    say(f"찾은 위치: {exe}")
+    if os.name != "nt":
+        say("윈도우에서만 새 창을 열어요")
+        return False
+    try:
+        subprocess.Popen([exe, "auth", "login"], cwd=str(COMPANY_DIR), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    except Exception as e:
+        say(f"⚠️ 로그인 창을 못 열었어요: {type(e).__name__}: {e}")
+        return False
+    say("✅ 새 검은 창이 열렸어요 → 브라우저에서 로그인 '승인' → 창에 성공이 뜨면 닫기 → 채팅이 다시 돼요 (앱 재시작 필요 없음)")
+    return True
+
+
 # ---------- 바로가기 (아이콘) ----------
 
 ICON = COMPANY_DIR / "engine" / "web" / "app.ico"
@@ -337,6 +359,8 @@ def start(kind: str, restart=None) -> dict:
         return _job(kind, lambda say: _fix(say, restart))
     if kind == "diag":
         return _job(kind, _diag)
+    if kind == "claude_login":
+        return _job(kind, _claude_login)
     if kind == "shortcut":
         def _sc(say):
             r = desktop_shortcut()

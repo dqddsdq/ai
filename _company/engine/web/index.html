@@ -1017,7 +1017,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
         <div class="card pc-card">
           <div class="pc-h"><span class="pc-ic">🩺</span><div><b>진단</b><div class="muted">파이썬·패키지·Claude·토스·텔레그램·자체 점검</div></div><span class="pc-pill" id="pc-dg-pill">…</span></div>
           <div class="pc-kv" id="pc-dg"></div>
-          <div class="row pc-acts"><button class="btn" data-pc="diag">진단 시작</button><button class="btn" data-pc="shortcut">🖼️ 바탕화면 바로가기</button></div>
+          <div class="row pc-acts"><button class="btn" data-pc="diag">진단 시작</button><button class="btn" data-pc="shortcut">🖼️ 바탕화면 바로가기</button><button class="btn" data-pc="claude_login">🔑 Claude 다시 로그인</button></div>
         </div>
       </div>
       <div class="card" id="pc-log-card" hidden><div class="pc-h"><b id="pc-log-title">진행 상황</b><span class="spacer"></span><span class="muted" id="pc-log-time"></span></div><pre class="pc-log" id="pc-log"></pre></div>
@@ -2444,7 +2444,7 @@ init();
 
 // ---------- 🖥️ 이 PC ----------
 let pcLast = "";
-const PC_NAMES = { git: "Git 설치", connect: "GitHub 연결", sync: "동기화", fix: "충돌 해결", diag: "진단", shortcut: "바탕화면 바로가기" };
+const PC_NAMES = { git: "Git 설치", connect: "GitHub 연결", sync: "동기화", fix: "충돌 해결", diag: "진단", shortcut: "바탕화면 바로가기", claude_login: "Claude 다시 로그인" };
 function pcPill(el, cls, text) { el.className = "pc-pill" + (cls ? " " + cls : ""); el.textContent = text; }
 async function renderPc() {
   let d; try { d = await api("/api/pc"); } catch { return; }
