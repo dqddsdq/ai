@@ -48,7 +48,7 @@ _lock = threading.Lock()
 
 IMPROVE_GUIDE = """[자기 개선 제안]
 당신의 지시문(prompt.md)·설정·이 앱의 코드 때문에 사장님 요청을 제대로 못 했다면, 답 맨 마지막 줄에
-[[IMPROVE: 무엇을 어떻게 바꾸면 좋을지 | 왜 필요한지]] 를 쓸 수 있어요. 사장님이 확인하고 승인해야 적용돼요.
+[[IMPROVE: 무엇을 어떻게 바꾸면 좋을지 | 왜 필요한지]] 를 쓸 수 있어요. 자동 개선이 켜져 있으면 검사(자체 점검·시나리오)를 통과한 변경은 승인 없이 장 밖 시간에 자동 적용되고(문제 생기면 자동 되돌리기), 꺼져 있으면 사장님이 [적용]을 눌러야 해요. 보호 파일(키·계좌·안전장치)은 어떤 경우에도 못 바꿔요.
 정말 필요할 때만, 한 번에 하나. 보안·키·도구 설치 규칙을 약하게 바꾸자는 제안은 하지 마세요."""
 
 DEV_PROMPT = """너는 이 PC에서 돌아가는 '1인 기업 AI' 앱의 개발자다. 지금 작업 폴더는 앱의 복사본이다.
@@ -361,6 +361,7 @@ VERIFY = COMPANY_DIR / "_cache" / "improve_verify.json"      # engine/guard.py �
 ROLLED = COMPANY_DIR / "_cache" / "improve_rolled_back.json"
 AUTO_DAILY_MAX = 6      # 하루 '적용 성공' 횟수 (검사 실패·보류는 안 셈)
 AUTO_DAILY_TRY = 12     # 하루 시도 횟수 (개발 AI 사용량 한도)
+AUTO_FRESH_DAYS = 7     # 이 기간 안의 제안·변경안만 자동으로 (오래된 건 상황이 바뀌었을 수 있음)
 STALE_SEC = TIMEOUT + 300   # 이보다 오래 '작업 중'이면 앱이 꺼지면서 멈춘 것
 
 
@@ -466,23 +467,33 @@ def auto_once(log, restart) -> str:
         return "오늘 한도"
     if market_busy():
         return "장 중"
-    cutoff = (datetime.now() - timedelta(days=2)).isoformat(timespec="seconds")
-    job = next((r for r in rows if r.get("status") == "proposed" and not r.get("auto_at") and r.get("time", "") >= cutoff), None)
-    if not job:
-        return "제안 없음"
-    _update(job["id"], auto_at=datetime.now().isoformat(timespec="seconds"))
-    log(f"🤖🛠️ 자동 개선 시작: {job['request'][:50]}")
-    try:
-        res = run(job["id"])
-    except Exception as e:
-        _notify(f"🛠️ 자동 개선 실패: '{job['request'][:40]}' — {str(e)[:120]}", log)
-        return "실패"
+    cutoff = (datetime.now() - timedelta(days=AUTO_FRESH_DAYS)).isoformat(timespec="seconds")
+    # ① 이미 만들어져 검사까지 통과하고 [적용] 만 기다리는 변경안 → 승인 없이 바로 적용 (보호 파일은 apply 가 막음)
+    ready = next((r for r in rows if r.get("status") == "ready" and not r.get("auto_ok") and not r.get("auto_skip")
+                  and (r.get("time") or "") >= cutoff), None)
+    if ready:
+        job = ready
+        _update(job["id"], auto_at=datetime.now().isoformat(timespec="seconds"))
+        log(f"🤖🛠️ 승인 기다리던 변경안 자동 적용: {job['request'][:50]}")
+        res = {**job, "files": changes(job["id"]), "checks": job.get("checks") or [], "ok": True}
+    else:
+        job = next((r for r in rows if r.get("status") == "proposed" and not r.get("auto_at") and r.get("time", "") >= cutoff), None)
+        if not job:
+            return "제안 없음"
+        _update(job["id"], auto_at=datetime.now().isoformat(timespec="seconds"))
+        log(f"🤖🛠️ 자동 개선 시작: {job['request'][:50]}")
+        try:
+            res = run(job["id"])
+        except Exception as e:
+            _notify(f"🛠️ 자동 개선 실패: '{job['request'][:40]}' — {str(e)[:120]}", log)
+            return "실패"
     if not res["ok"]:
         bad = next((c for c in res["checks"] if not c["ok"]), {})
         _notify(f"🛠️ 자동 개선 보류 (검사 실패: {bad.get('name', '')}): '{job['request'][:50]}' — 🛠️ 화면에서 확인할 수 있어요", log)
         return "검사 실패"
     r = apply(job["id"])
     if not r.get("ok"):
+        _update(job["id"], auto_skip=datetime.now().isoformat(timespec="seconds"))   # 같은 걸 매분 다시 시도하지 않게
         _notify(f"🛠️ 자동 개선 적용 안 됨: {r.get('message', '')[:120]}", log)
         return "적용 안 됨"
     _update(job["id"], auto_ok=datetime.now().isoformat(timespec="seconds"))

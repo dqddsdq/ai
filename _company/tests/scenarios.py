@@ -532,6 +532,15 @@ def 자동_개선은_멈춘_작업을_정리하고_성공만_세고_장중엔_�
         im.run = lambda jid: (im._update(jid, status="ready"), {"ok": True, "files": [], "checks": []})[1]
         im.apply = lambda jid: (im._update(jid, status="applied"), {"ok": True})[1]
         assert im.auto_once(print, lambda: None) == "적용" and im._today_auto() == 1
+        # [적용] 만 기다리던(검사 통과) 변경안 → 다시 만들지 않고 승인 없이 바로 적용
+        im._save(im._load() + [{"id": "wait", "status": "ready", "time": iso(now), "request": "기다리던 변경"}])
+        im.run = lambda jid: (_ for _ in ()).throw(AssertionError("다시 만들면 안 됨"))
+        assert im.auto_once(print, lambda: None) == "적용" and im.get("wait")["status"] == "applied"
+        # 적용이 막히면(보호 파일 등) 다시 시도 안 함
+        im._save(im._load() + [{"id": "lock", "status": "ready", "time": iso(now), "request": "보호 파일"}])
+        im.apply = lambda jid: {"ok": False, "message": "보호 파일"}
+        assert im.auto_once(print, lambda: None) == "적용 안 됨" and im.get("lock").get("auto_skip")
+        assert im.auto_once(print, lambda: None) != "적용 안 됨"
         im.market_busy = lambda now=None: ["KR"]
         assert im.auto_once(print, lambda: None) == "장 중"
         old_sm = picker.session_minutes   # 시험 환경은 장 시각을 바꿔 둬서 직접 흉내
