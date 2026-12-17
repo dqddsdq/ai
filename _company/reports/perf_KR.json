@@ -1,6 +1,6 @@
 {
  "market": "KR",
- "generated": "2026-12-16 15:35 KST",
+ "generated": "2026-12-17 23:39 KST",
  "window_days": 30,
  "config": {
   "mode": "live",
@@ -23,7 +23,7 @@
   "live_needs_proof": true,
   "live_proof_n": 10,
   "live_quality": true,
-  "lane_swing_mode": "off",
+  "lane_swing_mode": "paper",
   "lane_surge_mode": "paper",
   "claude_trading": false,
   "ai_decide": true,
@@ -392,7 +392,7 @@
   "picked_n": null,
   "picked_avg": null,
   "all_avg": null,
-  "t": "2026-12-16 15:35"
+  "t": "2026-12-17 23:39"
  },
  "student": {
   "usable": false,
@@ -413,7 +413,7 @@
    "장 시작 2시간 뒤(−0.08)",
    "거래량 3~10배(+0.07)"
   ],
-  "t": "2026-12-16 15:35"
+  "t": "2026-12-17 23:39"
  },
  "arena": [
   {
@@ -552,8 +552,8 @@
  "shadow_top": [],
  "shadow_current": null,
  "hist_samples": {
-  "n": 71,
-  "avg": 0.5
+  "n": 76,
+  "avg": 0.56
  },
  "rule_changes": [
   {
@@ -601,42 +601,29 @@
    "fails": []
   },
   "halted_today": "",
-  "state_day": "2026-12-16",
-  "base_ready": true,
-  "diag": {
-   "day": "2026-12-16",
-   "full_runs": 8,
-   "last_full": "15:30:21",
-   "msg": "",
-   "notes": [
-    "🎯 이번 달 -0.2% / 목표 25%",
-    "🔎 급등주 기준값 준비 중 (처음엔 몇 분~10여 분)"
-   ],
-   "n_lines": 5
-  },
-  "lap": {
-   "nested": 0,
-   "full": 20.4
-  },
+  "state_day": "2026-12-17",
+  "base_ready": false,
+  "diag": {},
+  "lap": {},
   "event_kinds": {
-   "보유 유지": 77,
-   "매수 안 함": 43,
+   "보유 유지": 72,
+   "매수 안 함": 42,
    "보유 확인": 25,
    "가상 주문": 9,
    "반등 비교": 1,
    "손절 기록": 3,
-   "복기": 11,
-   "판단 점검": 17,
-   "자동 조정": 10,
-   "백테스트": 10,
-   "검증 요약": 10,
+   "복기": 12,
+   "판단 점검": 18,
+   "자동 조정": 11,
+   "백테스트": 11,
+   "검증 요약": 11,
    "재시작": 3,
    "실데이터": 10,
    "실전 주문": 1,
    "체결": 1,
    "준비": 10,
    "종목 선택": 10,
-   "장 마감 회의": 10,
+   "장 마감 회의": 11,
    "주말 공부": 2,
    "손절 추적": 36,
    "설정": 1
