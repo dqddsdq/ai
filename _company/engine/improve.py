@@ -48,7 +48,7 @@ _lock = threading.Lock()
 
 IMPROVE_GUIDE = """[자기 개선 제안]
 당신의 지시문(prompt.md)·설정·이 앱의 코드 때문에 사장님 요청을 제대로 못 했다면, 답 맨 마지막 줄에
-[[IMPROVE: 무엇을 어떻게 바꾸면 좋을지 | 왜 필요한지]] 를 쓸 수 있어요. 자동 개선이 켜져 있으면 검사(자체 점검·시나리오)를 통과한 변경은 승인 없이 장 밖 시간에 자동 적용되고(문제 생기면 자동 되돌리기), 꺼져 있으면 사장님이 [적용]을 눌러야 해요. 보호 파일(키·계좌·안전장치)은 어떤 경우에도 못 바꿔요.
+[[IMPROVE: 무엇을 어떻게 바꾸면 좋을지 | 왜 필요한지]] 를 쓸 수 있어요. 검사(자체 점검·시나리오)를 통과한 변경은 승인 없이 장 밖 시간에 자동 적용되고(문제 생기면 자동 되돌리기) 사장님께는 보고만 가요. 실패하면 20분 뒤 자동으로 다시 해요. 보호 파일(키·계좌·안전장치)은 어떤 경우에도 못 바꿔요.
 정말 필요할 때만, 한 번에 하나. 보안·키·도구 설치 규칙을 약하게 바꾸자는 제안은 하지 마세요."""
 
 DEV_PROMPT = """너는 이 PC에서 돌아가는 '1인 기업 AI' 앱의 개발자다. 지금 작업 폴더는 앱의 복사본이다.
@@ -474,6 +474,8 @@ def auto_once(log, restart) -> str:
     """자동 개선 한 번: 켜져 있고 다른 작업이 없으면 팀 제안 하나를 고치고 → 검사 → 적용 → (코드면) 다시 켜기"""
     if not auto_on():
         return "꺼짐"
+    if _busy[0]:
+        return "다른 작업 중"
     if VERIFY.exists():
         return "확인 중"
     for jid in clear_stale():
@@ -509,9 +511,18 @@ def auto_once(log, restart) -> str:
         except Exception as e:
             _notify(f"🛠️ 자동 개선 실패: '{job['request'][:40]}' — {str(e)[:120]}", log)
             return "실패"
+    return finish(job, res, log, restart)
+
+
+_busy = [False]   # 화면에서 바로 만드는 중이면 자동 개선이 끼어들지 않게
+
+
+def finish(job: dict, res: dict, log, restart) -> str:
+    """만든 변경안 → 검사 통과면 승인 없이 바로 적용 → GitHub 올리기 → 사장님께 보고만 (실패면 자동 재시도 예정이라고 보고)"""
     if not res["ok"]:
         bad = next((c for c in res["checks"] if not c["ok"]), {})
-        _notify(f"🛠️ 자동 개선 보류 (검사 실패: {bad.get('name', '')}): '{job['request'][:50]}' — 🛠️ 화면에서 확인할 수 있어요", log)
+        more = int(get(job["id"]).get("tries") or 1) <= AUTO_RETRY if get(job["id"]) else False
+        _notify(f"🛠️ 개선 검사 실패 ({bad.get('name', '')}): '{job['request'][:50]}' — " + ("20분 뒤 자동으로 다시 해요" if more else "자동 재시도 끝, 그대로 둘게요"), log)
         return "검사 실패"
     r = apply(job["id"])
     if not r.get("ok"):
@@ -527,7 +538,8 @@ def auto_once(log, restart) -> str:
         log(f"🔄 GitHub 올리기 오류: {type(e).__name__}: {e}")
     files = ", ".join(f["path"] for f in res["files"])[:150]
     trading = any(f.get("trading") for f in res["files"])
-    _notify(f"🤖🛠️ 자동 개선 적용: '{job['request'][:60]}'\n파일: {files}" + ("\n⚠️ 매매 코드가 바뀌었어요" if trading else ""), log)
+    _notify(f"🤖🛠️ 개선 적용 완료 (보고): '{job['request'][:60]}'\n파일: {files}" + ("\n⚠️ 매매 코드가 바뀌었어요" if trading else "")
+            + "\n이상하면 🛠️ 화면에서 [되돌리기]만 누르세요", log)
     if r.get("needs_restart"):
         VERIFY.write_text(json.dumps({"job": job["id"], "request": job["request"][:200], "boots": 0,
                                       "t": datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False), encoding="utf-8")

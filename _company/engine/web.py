@@ -809,13 +809,19 @@ class Handler(BaseHTTPRequestHandler):
                        model=body.get("model") or "claudecode")
         self._send("step_start", step.as_dict())
         log(f"🛠️ 개선 변경안 만드는 중: {job['request'][:40]}")
+        im._busy[0] = True
         try:
             res = im.run(job["id"], on_text=lambda t: self._send("step_text", {"id": "improve", "text": t}),
                          on_activity=lambda a: self._send("step_activity", {"id": "improve", **a}), model=body.get("model"))
+            # ⚡ 검사 통과면 [적용] 안 기다리고 바로 적용 → 보고만 (사장님은 [되돌리기]만)
+            done = im.finish(im.get(job["id"]) or job, res, log, lambda: threading.Thread(target=_restart, daemon=True).start())
+            res = {**res, **(im.get(job["id"]) or {}), "files": res.get("files", []), "checks": res.get("checks", []), "auto": done}
         except pv.ProviderError as e:
             step.error = str(e)
             self._send("step_done", step.as_dict())
             return self._send("error", {"message": str(e)})
+        finally:
+            im._busy[0] = False
         step.text, step.verdict = res.get("summary", ""), ("pass" if res["ok"] else "fix")
         self._send("step_done", step.as_dict())
         self._send("improve_result", res)
