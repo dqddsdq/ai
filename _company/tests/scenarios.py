@@ -541,6 +541,14 @@ def 자동_개선은_멈춘_작업을_정리하고_성공만_세고_장중엔_�
         im.apply = lambda jid: {"ok": False, "message": "보호 파일"}
         assert im.auto_once(print, lambda: None) == "적용 안 됨" and im.get("lock").get("auto_skip")
         assert im.auto_once(print, lambda: None) != "적용 안 됨"
+        # 🔁 중간에 멈춘(실패) 건 20분 지나면 자동으로 다시 — 최대 AUTO_RETRY 번
+        im._save([{"id": "re", "status": "failed", "time": iso(now), "auto_at": iso(now - timedelta(minutes=30)), "tries": 1, "request": "다시"},
+                  {"id": "done3", "status": "blocked", "time": iso(now), "auto_at": iso(now - timedelta(hours=2)), "tries": 3, "request": "그만"},
+                  {"id": "soon", "status": "conflict", "time": iso(now), "auto_at": iso(now - timedelta(minutes=5)), "tries": 1, "request": "아직"}])
+        im.apply = lambda jid: (im._update(jid, status="applied"), {"ok": True})[1]
+        im.run = lambda jid: (im._update(jid, status="ready"), {"ok": True, "files": [], "checks": []})[1]
+        assert im.auto_once(print, lambda: None) == "적용" and im.get("re")["status"] == "applied" and im.get("re")["tries"] == 2
+        assert im.auto_once(print, lambda: None) == "제안 없음"   # 3번 다 한 건·방금 실패한 건 안 건드림
         im.market_busy = lambda now=None: ["KR"]
         assert im.auto_once(print, lambda: None) == "장 중"
         old_sm = picker.session_minutes   # 시험 환경은 장 시각을 바꿔 둬서 직접 흉내

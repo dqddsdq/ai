@@ -378,6 +378,7 @@ VERIFY = COMPANY_DIR / "_cache" / "improve_verify.json"      # engine/guard.py �
 ROLLED = COMPANY_DIR / "_cache" / "improve_rolled_back.json"
 AUTO_DAILY_MAX = 6      # 하루 '적용 성공' 횟수 (검사 실패·보류는 안 셈)
 AUTO_DAILY_TRY = 12     # 하루 시도 횟수 (개발 AI 사용량 한도)
+AUTO_RETRY = 2         # 실패한 개선은 자동으로 이만큼 더 시도 (처음 1번 + 다시 2번)
 AUTO_FRESH_DAYS = 7     # 이 기간 안의 제안·변경안만 자동으로 (오래된 건 상황이 바뀌었을 수 있음)
 STALE_SEC = TIMEOUT + 300   # 이보다 오래 '작업 중'이면 앱이 꺼지면서 멈춘 것
 
@@ -452,7 +453,7 @@ def clear_stale(now: datetime | None = None) -> list[str]:
         for r in rows:
             if r.get("status") == "working" and (r.get("started") or r.get("time") or "") < cutoff:
                 r["status"] = "failed"
-                r["summary"] = ((r.get("summary") or "") + "\n중단됨 — 작업 중에 앱이 꺼졌어요. 다시 하려면 [다시 만들기]").strip()
+                r["summary"] = ((r.get("summary") or "") + "\n중단됨 — 작업 중에 앱이 꺼졌어요. 20분 뒤 자동으로 다시 해요").strip()
                 out.append(r["id"])
         if out:
             _save(rows)
@@ -495,9 +496,13 @@ def auto_once(log, restart) -> str:
         res = {**job, "files": changes(job["id"]), "checks": job.get("checks") or [], "ok": True}
     else:
         job = next((r for r in rows if r.get("status") == "proposed" and not r.get("auto_at") and r.get("time", "") >= cutoff), None)
+        if not job:   # 🔁 실패(앱 꺼짐·검사 실패·원본 바뀜)한 건 20분 뒤 자동으로 다시 (최대 AUTO_RETRY 번)
+            wait = (datetime.now() - timedelta(minutes=20)).isoformat(timespec="seconds")
+            job = next((r for r in rows if r.get("status") in ("failed", "blocked", "conflict") and int(r.get("tries") or 1) <= AUTO_RETRY
+                        and (r.get("time") or "") >= cutoff and (r.get("auto_at") or "") <= wait and not r.get("no_retry")), None)
         if not job:
             return "제안 없음"
-        _update(job["id"], auto_at=datetime.now().isoformat(timespec="seconds"))
+        _update(job["id"], auto_at=datetime.now().isoformat(timespec="seconds"), tries=int(job.get("tries") or 0) + 1)
         log(f"🤖🛠️ 자동 개선 시작: {job['request'][:50]}")
         try:
             res = run(job["id"])

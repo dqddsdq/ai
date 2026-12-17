@@ -2372,8 +2372,8 @@ function diffHTML(d) {
   return `<div class="diff">${d.split("\n").map(l => `<div class="${l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : l.startsWith("@@") ? "hunk" : ""}">${esc(l) || " "}</div>`).join("")}</div>`;
 }
 function impStatus(st) {
-  return { proposed: ["제안됨", "wait"], working: ["만드는 중", "wait"], ready: ["검사 통과 · 적용 대기", "wait"], blocked: ["검사 실패", ""],
-           failed: ["실패", ""], applied: ["적용됨", "ok"],  rolled_back: ["되돌림", ""], discarded: ["버림", ""], conflict: ["충돌 · 다시 만들기 필요", ""] }[st] || [st, ""];
+  return { proposed: ["곧 자동으로 만들어요", "wait"], working: ["만드는 중", "wait"], ready: ["검사 통과 · 곧 자동 적용", "wait"], blocked: ["검사 실패", ""],
+           failed: ["중간에 멈춤", ""], applied: ["적용됨", "ok"],  rolled_back: ["되돌림", ""], discarded: ["버림", ""], conflict: ["원본이 바뀌어 멈춤", ""] }[st] || [st, ""];
 }
 async function refreshImpBadge() {
   const d = await api("/api/improve"); const n = (d.jobs || []).filter(j => ["proposed", "ready"].includes(j.status)).length;
@@ -2400,8 +2400,9 @@ function improveCard(job, container) {
       ${full.summary ? `<div class="md" style="font-size:13.5px;margin:6px 0">${md(full.summary)}</div>` : ""}
       ${checks ? `<div style="margin:6px 0">${checks}</div>` : ""}${files}
       <div class="acts">
-        ${["proposed", "failed", "blocked", "conflict", "discarded"].includes(full.status) ? `<button class="btn primary" data-a="run">${full.status === "proposed" ? "변경안 만들기" : "다시 만들기"}</button>` : ""}
-        ${full.status === "ready" ? `<button class="btn primary" data-a="apply">적용</button>` : ""}
+        ${["failed", "blocked", "conflict"].includes(full.status) ? `<span class="muted">${(full.tries || 1) <= 2 ? `🔁 20분 뒤 자동으로 다시 해요 (${full.tries || 1}/3번째)` : "자동 재시도 끝 — 필요하면 직접 눌러 주세요"}</span>` : ""}
+        ${["proposed", "failed", "blocked", "conflict", "discarded"].includes(full.status) ? `<button class="btn ${full.status === "proposed" ? "primary" : ""}" data-a="run">${full.status === "proposed" ? "지금 바로 만들기" : "지금 다시 시도"}</button>` : ""}
+        ${full.status === "ready" ? `<button class="btn primary" data-a="apply">지금 바로 적용</button>` : ""}
         ${["proposed", "ready", "blocked", "conflict"].includes(full.status) ? `<button class="btn" data-a="discard">버리기</button>` : ""}
         ${full.status === "applied" ? `<button class="btn" data-a="rollback">되돌리기</button>${full.needs_restart ? '<span class="muted">코드가 바뀌었어요. \'AI 시작.bat\' 을 다시 켜야 적용돼요</span>' : ""}` : ""}
       </div>${extraHTML ? `<div class="res">${extraHTML}</div>` : ""}`;
