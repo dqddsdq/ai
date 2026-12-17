@@ -317,12 +317,14 @@ def apply(job_id: str) -> dict:
         if dst.exists():
             (backup / f["path"]).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dst, backup / f["path"])
-        manifest.append({"path": f["path"], "existed": dst.exists()})
+        m_ = {"path": f["path"], "existed": dst.exists()}
         if f["status"] == "deleted":
             dst.unlink(missing_ok=True)
         else:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+            m_["after"] = _sha(dst)   # 적용 직후 모양 (되돌릴 때 그 뒤에 또 바뀌었는지 확인)
+        manifest.append(m_)
     (backup / "_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
     code = any(f["path"].startswith("engine/") for f in files)
     _update(job_id, status="applied", applied=datetime.now().isoformat(timespec="seconds"), needs_restart=code)
@@ -330,12 +332,27 @@ def apply(job_id: str) -> dict:
             "message": f"{len(files)}개 파일 적용 완료" + (" — 코드가 바뀌어서 'AI 시작.bat' 을 다시 켜야 해요" if code else " — 바로 적용돼요")}
 
 
-def rollback(job_id: str) -> dict:
+def _sha(p: Path) -> str:
+    import hashlib
+    try:
+        return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+    except OSError:
+        return ""
+
+
+def rollback(job_id: str, force: bool = False) -> dict:
     backup = BACKUP_ROOT / job_id
     try:
         manifest = json.loads((backup / "_manifest.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return {"ok": False, "message": "백업이 없어서 되돌릴 수 없어요"}
+    later = [m["path"] for m in manifest if m.get("after") and _sha(COMPANY_DIR / m["path"]) != m["after"]]
+    if later and not force:   # 이 개선 뒤에 같은 파일이 또 바뀜 → 통째로 되돌리면 그 뒤 변경까지 사라짐
+        newer = [r["request"][:40] for r in _load() if r.get("status") == "applied" and r["id"] != job_id
+                 and (r.get("applied") or "") > (get(job_id) or {}).get("applied", "")
+                 and any(f.get("path") in later for f in r.get("files") or [])]
+        return {"ok": False, "message": "이 개선 뒤에 같은 파일이 또 바뀌어서(" + ", ".join(later)[:120] + ") 그대로 되돌리면 그 뒤 변경도 같이 사라져요"
+                + (" — 먼저 더 최근 개선부터 되돌려 주세요: " + " / ".join(newer[:3]) if newer else " (GitHub 새 코드로 바뀐 것 — 되돌리지 않는 게 안전해요)")}
     for m in manifest:
         dst = COMPANY_DIR / m["path"]
         if m["existed"]:
@@ -406,7 +423,7 @@ def boot_check(log, restart) -> None:
     except Exception as e:
         fails, n_all = [f"{type(e).__name__}: {e}"], 0
     if fails:
-        rollback(mark["job"])
+        rollback(mark["job"], force=True)
         VERIFY.unlink(missing_ok=True)
         _notify(f"🛟 자동 개선 '{mark.get('request', '')[:50]}' 적용 뒤 자체 점검 실패({fails[0][:80]}) → 되돌리고 다시 켜요", log)
         restart()

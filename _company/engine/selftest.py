@@ -1341,6 +1341,34 @@ def 이PC_관리_상태와_작업():
 
 
 @case
+def 개선_되돌리기는_뒤에_바뀐_파일이면_막음():
+    import json as _j
+    import tempfile
+    from . import improve as im
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        o = (im.COMPANY_DIR, im.BACKUP_ROOT, im.HISTORY)
+        im.COMPANY_DIR, im.BACKUP_ROOT, im.HISTORY = root, root / "bk", root / "h.json"
+        try:
+            f = root / "engine" / "x.py"
+            f.parent.mkdir(parents=True)
+            f.write_text("A")
+            bk = root / "bk" / "j1"
+            (bk / "engine").mkdir(parents=True)
+            (bk / "engine" / "x.py").write_text("A")
+            f.write_text("B")   # j1 이 적용한 모양
+            (bk / "_manifest.json").write_text(_j.dumps([{"path": "engine/x.py", "existed": True, "after": im._sha(f)}]))
+            im._save([{"id": "j1", "status": "applied", "request": "개선1", "applied": "2026-12-01T00:00:00"}])
+            f.write_text("C")   # 그 뒤 또 바뀜
+            r = im.rollback("j1")
+            assert not r["ok"] and f.read_text() == "C", r
+            f.write_text("B")
+            assert im.rollback("j1")["ok"] and f.read_text() == "A", "그 뒤 안 바뀌었으면 원래대로"
+        finally:
+            im.COMPANY_DIR, im.BACKUP_ROOT, im.HISTORY = o
+
+
+@case
 def 채팅_설정은_바로_적용_되돌리기는_원래값으로_실전은_불가():
     import tempfile
     from . import autotrade as at
