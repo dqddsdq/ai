@@ -1341,6 +1341,32 @@ def 이PC_관리_상태와_작업():
 
 
 @case
+def 채팅_설정은_바로_적용_되돌리기는_원래값으로_실전은_불가():
+    import tempfile
+    from . import autotrade as at
+    with tempfile.TemporaryDirectory() as d:
+        orig, ev = at.CONFIG, at.event
+        at.CONFIG = Path(d) / "a.json"
+        at.event = lambda *a, **k: None
+        try:
+            before = at.config()["partial_tp_pct"]
+            acts = at.find_actions("[[TRADE_SET: partial_tp_pct=2.5 | 일찍]] [[TRADE_SET: coin_live=true | x]] [[TRADE_MODE: live | x]]")
+            assert [a["type"] for a in acts] == ["set"], "실전 켜기·실전 모드는 채팅으로 안 됨"
+            u = at.undo_info(acts[0])
+            assert at.apply_action(acts[0])["ok"] and at.config()["partial_tp_pct"] == 2.5
+            assert at.undo_action(u)["ok"] and at.config()["partial_tp_pct"] == before, "되돌리면 원래 값"
+            assert not at.undo_action({"cfg": {"없는키": 1}})["ok"]
+            ex = at.find_actions("[[TRADE_EXCLUDE: TSLA | x]]")[0]
+            u2 = at.undo_info(ex)
+            at.apply_action(ex)
+            assert "TSLA" in at.config()["exclude"]
+            at.undo_action(u2)
+            assert "TSLA" not in at.config()["exclude"]
+        finally:
+            at.CONFIG, at.event = orig, ev
+
+
+@case
 def 손절_1초_감시는_조회만_선에_닿으면_바로_깨움():
     import threading as _th
     import types

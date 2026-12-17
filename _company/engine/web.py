@@ -279,7 +279,20 @@ class Handler(BaseHTTPRequestHandler):
                 card = next((x for m in conv["messages"] for x in (m.get("trade_actions") or []) if x.get("id") == a.get("id")), None)
             except (FileNotFoundError, ValueError, KeyError):
                 pass
-            if card and card.get("status") in ("applied", "ignored"):
+            if body.get("undo"):   # ↩️ 바로 적용된 것 되돌리기 (사장님이 누름)
+                if not card or card.get("status") != "applied" or not card.get("undo"):
+                    return self._json({"ok": False, "message": "되돌릴 수 없는 카드예요"})
+                r = at.undo_action(card["undo"])
+                if r.get("ok"):
+                    with CONV_LOCK:
+                        conv = load_conv(conv["id"])
+                        card = next((x for m in conv["messages"] for x in (m.get("trade_actions") or []) if x.get("id") == a.get("id")), None)
+                        if card is not None:
+                            card["status"] = "undone"
+                            card["result"] = str(r.get("message") or "되돌렸어요")[:200]
+                            save_conv(conv)
+                return self._json({**r, "status": "undone" if r.get("ok") else None})
+            if card and card.get("status") in ("applied", "ignored", "undone"):
                 return self._json({"ok": False, "message": "이미 처리한 카드예요", "status": card["status"]})
             r = {"ok": True, "message": "무시했어요"} if body.get("ignore") else at.apply_action(card or a)   # 저장된 카드 내용 그대로 적용
             if card is not None and (r.get("ok") or body.get("ignore")):
@@ -696,11 +709,15 @@ class Handler(BaseHTTPRequestHandler):
             from . import digest
             waiting = {p["label"] for p in digest._pending_cards()}
             acts = [a for a in acts if a["label"] not in waiting]
-        if acts:   # 바로 실행하지 않고 [적용] 카드로
-            conv["messages"][-1]["trade_actions"] = acts
+        if acts:   # ⚡ 바로 적용 (사장님은 [되돌리기]만) · 실전 켜기·실전 모드는 find_actions 가 이미 뺌
             for a in acts:
-                log(f"  🤖 자동매매 지시 카드: {a['label']}")
+                a["undo"] = at.undo_info(a)
+                r = at.apply_action(a)
+                a["status"] = "applied" if r.get("ok") else "failed"
+                a["result"] = str(r.get("message") or ("바꿨어요" if r.get("ok") else "실패"))[:200]
+                log(f"  🤖 자동매매 바로 적용: {a['label']} → {a['status']}")
                 self._send("trade_action", a)
+            conv["messages"][-1]["trade_actions"] = acts
         reqs = [tl.add_request(tool, why, agent_id) for tool, why in tl.find_requests(reply)]
         if reqs:
             conv["messages"][-1]["tool_requests"] = [r["id"] for r in reqs]

@@ -3536,7 +3536,7 @@ TRADE_GUIDE = """[자동매매 행동 태그 — 사장님이 원할 때만, 답
 - 모드: [[TRADE_MODE: paper | 이유]] 또는 [[TRADE_MODE: off | 이유]] (live 는 채팅으로 불가)
 - 긴급 정지: [[TRADE_STOP: 이유]]
 - 종목 제외/해제: [[TRADE_EXCLUDE: TSLA | 이유]] · [[TRADE_INCLUDE: TSLA]]
-태그는 바로 실행되지 않고 채팅에 [적용] 카드로 떠요. 사장님이 원하지 않았는데 태그를 쓰지 마세요."""
+태그는 바로 적용되고, 사장님은 채팅 카드의 [되돌리기]로 언제든 원래 값으로 돌릴 수 있어요. 사장님이 원하거나 성적 근거가 분명할 때만 쓰고, 묻지 말고 바로 바꾼 뒤 무엇을 바꿨는지 한 줄로 알려 주세요. (실전 켜기는 채팅으로 안 돼요)"""
 
 
 _LAST_CASH: dict = {}   # 💵 엔진이 바퀴마다 조회한 실전 주문 가능 현금 {통화: (금액, 조회 시각)} — 메모리에만
@@ -3717,6 +3717,31 @@ def find_actions(reply: str) -> list[dict]:
             a.update(value=sym, label=f"{'사지 않을 종목에 추가' if kind == 'EXCLUDE' else '제외 해제'}: {sym}")
         out.append(a)
     return out[:8]
+
+
+def undo_info(a: dict) -> dict | None:
+    """바로 적용 전 지금 값 기억 → [되돌리기] 용 (긴급 정지는 🤖 화면에서 다시 켜기)"""
+    c = config()
+    t = a.get("type")
+    if t == "set" and a.get("param") in LABELS:
+        return {"cfg": {a["param"]: c.get(a["param"])}}
+    if t == "mode":
+        return {"cfg": {"mode": c["mode"]}}
+    if t in ("exclude", "include"):
+        return {"cfg": {"exclude": list(c["exclude"])}}
+    return None
+
+
+def undo_action(u: dict) -> dict:
+    """[되돌리기]: 적용 전 값으로 (사장님이 화면에서 누를 때만 · 원래 값으로만 돌림)"""
+    cfg = (u or {}).get("cfg") or {}
+    if not cfg or not set(cfg) <= set(LABELS) | {"mode", "exclude"}:
+        return {"ok": False, "message": "되돌릴 값이 없어요"}
+    r = save_config(dict(cfg))
+    if r.get("ok"):
+        event("채팅 지시 되돌림", " · ".join(f"{LABELS.get(k, k)} → {v}" for k, v in cfg.items())[:200])
+        r["message"] = "되돌렸어요: " + " · ".join(f"{LABELS.get(k, k)} = {v}" for k, v in cfg.items())[:180]
+    return r
 
 
 def apply_action(a: dict) -> dict:

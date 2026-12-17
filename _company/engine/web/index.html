@@ -2058,11 +2058,18 @@ function openChart(id) { window.open("/api/upload/" + encodeURIComponent(id), "_
 function tradeActionCard(a, container) {
   const el = document.createElement("div"); el.className = "treq";
   const done = (status, msg) => {   // 적용됨·무시 상태 (대화에 저장돼서 다시 열어도 그대로)
-    el.querySelector(".tb").textContent = { applied: /undo$/.test(a.type) ? "되돌림" : "적용됨", ignored: "무시", failed: "실패" }[status] || status;
+    el.querySelector(".tb").textContent = { applied: /undo$/.test(a.type) ? "되돌림" : "적용됨", ignored: "무시", failed: "실패", undone: "되돌림" }[status] || status;
     el.querySelector(".tb").className = "tb " + (status === "applied" ? "ok" : "");
-    el.querySelector(".acts").innerHTML = `<span class="muted">${esc(msg || "")}</span>`;
+    el.querySelector(".acts").innerHTML = `<span class="muted">${esc(msg || "")}</span>`
+      + (status === "applied" && a.undo ? ' <button class="btn" data-a="undo">↩️ 되돌리기</button>' : "");
+    const ub = el.querySelector('[data-a="undo"]');
+    if (ub) ub.onclick = async () => {
+      ub.disabled = true;
+      const r = await api("/api/autotrade/action", { action: a, conversation_id: state.conv?.id, undo: true });
+      if (r.ok) { a.status = "undone"; a.result = r.message; done("undone", r.message); } else { ub.disabled = false; alert(r.message || "실패"); }
+    };
   };
-  el.innerHTML = `<div class="th">🤖 <b>자동매매에 지시</b><span class="tb wait">적용 대기</span></div>
+  el.innerHTML = `<div class="th">🤖 <b>자동매매 설정 변경</b><span class="tb wait">적용 대기</span></div>
     <div class="why"><b>${esc(a.label || a.type)}</b>${a.why ? `<br>${esc(a.why)}` : ""}</div>
     <div class="acts"><button class="btn ${a.type === "stop" ? "danger" : "primary"}" data-a="ok">${a.type === "stop" ? "⛔ 지금 정지" : /undo$/.test(a.type) ? "↩️ 되돌리기" : "적용"}</button><button class="btn" data-a="no">무시</button></div>`;
   container.appendChild(el);
