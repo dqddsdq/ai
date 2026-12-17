@@ -8,12 +8,57 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
+from pathlib import Path
 
 _mem: dict = {}
 _lock = threading.Lock()
-TTL = 15
+TTL = 10
+HIST_DIR = Path(__file__).resolve().parent.parent / "_cache" / "assets_hist"   # 이 PC 에만 (GitHub 안 올라감)
+GAP = 20          # 기록 간격(초)
+MAX_PTS = 360     # 화면에 보내는 점 개수 (많으면 솎아냄)
+_hist: dict = {"day": "", "pts": []}
+
+
+def _day_file(day: str) -> Path:
+    return HIST_DIR / f"{day}.json"
+
+
+def record(s: float | None, c: float | None, now: float | None = None) -> list:
+    """오늘 변동 기록: [시각, 주식계좌(주식+현금), 코인계좌] — 못 받은 쪽은 None (0 으로 찍으면 그래프가 뚝 떨어져 보임)"""
+    now = now or time.time()
+    day = time.strftime("%Y-%m-%d", time.localtime(now))
+    if _hist["day"] != day:
+        try:
+            pts = json.loads(_day_file(day).read_text(encoding="utf-8"))
+        except Exception:
+            pts = []
+        _hist.update(day=day, pts=pts if isinstance(pts, list) else [])
+    pts = _hist["pts"]
+    if (s is not None or c is not None) and (not pts or now - pts[-1][0] >= GAP):
+        pts.append([int(now), None if s is None else round(s), None if c is None else round(c)])
+        try:
+            HIST_DIR.mkdir(parents=True, exist_ok=True)
+            _day_file(day).write_text(json.dumps(pts), encoding="utf-8")
+            for old in sorted(HIST_DIR.glob("*.json"))[:-7]:   # 7일치만 보관
+                old.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return pts
+
+
+def thin(pts: list, n: int = MAX_PTS) -> list:
+    if len(pts) <= n:
+        return list(pts)
+    step = len(pts) / n
+    out = [pts[int(i * step)] for i in range(n - 1)]
+    return out + [pts[-1]]
+
+
+def first(pts: list, k: int):
+    return next((p[k] for p in pts if p[k] is not None), None)
 
 
 def _f(x) -> float | None:
@@ -126,5 +171,8 @@ def overview(force: bool = False) -> dict:
         t, c = _safe(_toss, "토스"), _safe(_coin, "코인원")
         parts = {"stock": t.get("stock") or 0, "cash": t.get("cash") or 0, "coin": c.get("total") or 0}
         out = {"toss": t, "coin": c, "parts": parts, "total": round(sum(parts.values())), "t": time.strftime("%H:%M:%S")}
+        pts = record(t.get("total") if t.get("ok") else None, c.get("total") if c.get("ok") else None)
+        out["hist"] = thin(pts)   # 오늘 실시간 변동 그래프용
+        out["base"] = {"s": first(pts, 1), "c": first(pts, 2), "t": pts[0][0] if pts else None}   # 오늘 처음 본 값
         _mem["v"] = (time.time(), out)
         return out

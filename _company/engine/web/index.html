@@ -630,6 +630,26 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
 .as-bot { font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; }
 .as-cash td { color: var(--muted); }
 .as-wrap { overflow-x: auto; margin: 0 -4px; }
+.lv-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.lv-head b { font-size: 15.5px; }
+.lv-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 0 rgba(34,197,94,.6); animation: lvp 2s infinite; display: inline-block; }
+@keyframes lvp { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.55); } 70% { box-shadow: 0 0 0 8px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
+.lv-seg { margin-left: auto; display: inline-flex; background: var(--code-bg); border-radius: 10px; padding: 3px; }
+.lv-seg button { border: 0; background: none; color: var(--muted); padding: 5px 12px; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; }
+.lv-seg button.on { background: var(--bg); color: var(--text); font-weight: 650; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.lv-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+.lv-stat { background: var(--code-bg); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.lv-stat .k { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.lv-stat .k i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.lv-stat .v { font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-stat .d { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.lv-charts { display: grid; gap: 12px; }
+.lv-charts.split { grid-template-columns: 1fr 1fr; }
+.lv-chart { position: relative; }
+.lv-chart .ttl { font-size: 12.5px; color: var(--muted); margin-bottom: 2px; display: flex; justify-content: space-between; gap: 8px; }
+.lv-chart svg { width: 100%; height: 170px; display: block; overflow: visible; }
+.lv-tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translate(-50%, -110%); box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+@media (max-width: 560px) { .lv-stats { grid-template-columns: 1fr 1fr; } .lv-stats .lv-stat:first-child { grid-column: 1 / -1; } .lv-charts.split { grid-template-columns: 1fr; } .lv-chart svg { height: 140px; } }
 .as-hidden .as-amt { filter: blur(7px); user-select: none; }
 @media (max-width: 560px) { .as-total { font-size: 28px; } .as-col-avg, .as-col-qty, .as-col-last { display: none; } .as-table td, .as-table th { padding-left: 6px; padding-right: 6px; } .as-hero { padding: 20px; } }
 </style>
@@ -977,7 +997,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
     <div class="scroll"><div class="column">
       <div class="as-top"><div class="page-head">내 자산</div><span class="spacer"></span>
         <button class="btn" id="as-hide">👁 금액 가리기</button><button class="btn" id="as-refresh">새로고침</button></div>
-      <p class="page-sub">토스 보유 주식·현금 + 코인원 잔고를 합친 총자산이에요. <b>보기만</b> 해요 (주문 없음) · 이 PC 화면에만 보이고 GitHub·로그엔 안 남아요 · 15초마다 갱신</p>
+      <p class="page-sub">토스 보유 주식·현금 + 코인원 잔고를 합친 총자산이에요. <b>보기만</b> 해요 (주문 없음) · 이 PC 화면에만 보이고 GitHub·로그엔 안 남아요 · 10초마다 갱신</p>
       <div id="as-remote" class="pc-note" hidden>📱 자산 금액은 이 PC 에서 연 화면에서만 보여요.</div>
       <div class="card as-hero">
         <div class="muted">총자산</div>
@@ -985,6 +1005,12 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; v
         <div class="as-sub" id="as-sub"></div>
         <div class="as-bar" id="as-bar"></div>
         <div class="as-legend" id="as-legend"></div>
+      </div>
+      <div class="card" id="lv-card">
+        <div class="lv-head"><span class="lv-dot"></span><b>실시간 변동</b><span class="muted" style="font-size:12.5px" id="lv-since"></span>
+          <div class="lv-seg" id="lv-seg"><button data-v="all">한번에</button><button data-v="split">따로</button></div></div>
+        <div class="lv-stats" id="lv-stats"></div>
+        <div class="lv-charts" id="lv-charts"></div>
       </div>
       <div class="card"><div class="as-h"><b>📈 토스증권</b><span class="muted" id="as-toss-sum"></span></div><div id="as-toss"></div></div>
       <div class="card"><div class="as-h"><b>🪙 코인원</b><span class="muted" id="as-coin-sum"></span></div><div id="as-coin"></div></div>
@@ -1151,7 +1177,7 @@ function show(view) {
   clearInterval(pcTimer);
   if (view === "pc") { renderPc(); pcTimer = setInterval(renderPc, 2000); }
   clearInterval(asTimer);
-  if (view === "assets") { renderAssets(); asTimer = setInterval(renderAssets, 15000); }
+  if (view === "assets") { renderAssets(); asTimer = setInterval(renderAssets, 10000); }
   clearInterval(tradeTimer);
   clearInterval(coinTimer);
   clearInterval(cv.timer);
@@ -2553,6 +2579,73 @@ async function renderAssets(force) {
     $("#as-coin").innerHTML = `<div class="as-wrap"><table class="as-table"><tr><th>자산</th><th class="as-col-qty">수량</th><th>평가금액</th><th>평단 대비</th></tr>${rows || '<tr><td colspan="4" class="muted">잔고 없음</td></tr>'}</table></div>`;
   }
   $("#as-time").textContent = "조회 " + (d.t || "");
+  renderLive(d);
+}
+// ---------- 📡 실시간 변동 (주식 계좌 · 코인 계좌 · 합계) ----------
+const LV_COL = { all: "var(--accent)", s: "#6d7cf2", c: "#f5a524" };
+let lvMode = (() => { try { return localStorage.getItem("lvMode") || "all"; } catch { return "all"; } })();
+let lvLast = null;
+function lvDelta(now, base) {
+  if (now == null || base == null) return `<span class="muted">—</span>`;
+  const d = now - base, r = base ? d / base * 100 : 0;
+  return `<span class="${updn(d)}"><span class="as-amt">${d > 0 ? "+" : d < 0 ? "−" : ""}${won(Math.abs(d))}</span> · ${sgn(+r.toFixed(2))}</span>`;
+}
+function lvChart(pts, color, title, base) {
+  const P = pts.filter(p => p[1] != null);
+  if (P.length < 2) return `<div class="lv-chart"><div class="ttl"><span>${title}</span></div><div class="muted" style="font-size:13px;padding:30px 0;text-align:center">기록이 쌓이는 중이에요 (20초마다 한 점)</div></div>`;
+  const W = 600, H = 170, pad = 4;
+  const xs = P.map(p => p[0]), ys = P.map(p => p[1]).concat(base != null ? [base] : []);
+  let lo = Math.min(...ys), hi = Math.max(...ys); if (hi - lo < 1) { hi += 1; lo -= 1; }
+  const m = (hi - lo) * 0.12; lo -= m; hi += m;
+  const X = t => (t - xs[0]) / Math.max(1, xs[xs.length - 1] - xs[0]) * W, Y = v => pad + (hi - v) / (hi - lo) * (H - pad * 2);
+  const line = P.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
+  const id = "g" + Math.random().toString(36).slice(2, 7), last = P[P.length - 1];
+  const up = base == null || last[1] >= base, col = color;
+  const hm = t => { const d = new Date(t * 1000); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+  return `<div class="lv-chart" data-pts='${JSON.stringify(P.map(p => [p[0], p[1]]))}' data-lo="${lo}" data-hi="${hi}">
+    <div class="ttl"><span>${title}</span><span>${hm(xs[0])} → ${hm(last[0])}</span></div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".28"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+      ${base != null ? `<line x1="0" x2="${W}" y1="${Y(base).toFixed(1)}" y2="${Y(base).toFixed(1)}" stroke="var(--faint)" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke"/>` : ""}
+      <path d="${line}L${X(last[0]).toFixed(1)},${H}L0,${H}Z" fill="url(#${id})"/>
+      <path d="${line}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+      <line class="lv-x" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--faint)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/>
+    </svg>
+    <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--faint)"><span>점선 = 오늘 처음 본 값</span><span class="${up ? "up" : "down"}">${up ? "▲" : "▼"} 지금</span></div>
+    <div class="lv-tip" hidden></div></div>`;
+}
+function lvHover(root) {
+  root.querySelectorAll(".lv-chart[data-pts]").forEach(el => {
+    const pts = JSON.parse(el.dataset.pts), svg = el.querySelector("svg"), tip = el.querySelector(".lv-tip"), vl = el.querySelector(".lv-x");
+    const move = e => {
+      const r = svg.getBoundingClientRect(), x = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width;
+      const t = pts[0][0] + x * (pts[pts.length - 1][0] - pts[0][0]);
+      let p = pts[0]; for (const q of pts) if (Math.abs(q[0] - t) < Math.abs(p[0] - t)) p = q;
+      const px = (p[0] - pts[0][0]) / Math.max(1, pts[pts.length - 1][0] - pts[0][0]);
+      const dt = new Date(p[0] * 1000);
+      tip.hidden = false; tip.style.left = px * r.width + "px"; tip.style.top = "30px";
+      tip.innerHTML = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")} · <b class="as-amt">${won(p[1])}</b>`;
+      vl.setAttribute("x1", px * 600); vl.setAttribute("x2", px * 600); vl.setAttribute("visibility", "visible");
+    };
+    const out = () => { tip.hidden = true; vl.setAttribute("visibility", "hidden"); };
+    svg.addEventListener("mousemove", move); svg.addEventListener("touchmove", move, { passive: true });
+    svg.addEventListener("mouseleave", out); svg.addEventListener("touchend", out);
+  });
+}
+function renderLive(d) {
+  if (d) lvLast = d; d = lvLast; if (!d) return;
+  $("#lv-seg").querySelectorAll("button").forEach(b => { b.classList.toggle("on", b.dataset.v === lvMode); b.onclick = () => { lvMode = b.dataset.v; try { localStorage.setItem("lvMode", lvMode); } catch {} renderLive(); }; });
+  const H = d.hist || [], B = d.base || {}, T = d.toss || {}, C = d.coin || {};
+  const sNow = T.ok ? T.total : null, cNow = C.ok ? C.total : null;
+  const allNow = (sNow ?? 0) + (cNow ?? 0), allBase = (B.s ?? 0) + (B.c ?? 0);
+  if (B.t) { const t = new Date(B.t * 1000); $("#lv-since").textContent = `오늘 ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")} 대비`; }
+  const stat = (k, col, now, base) => `<div class="lv-stat"><div class="k"><i style="background:${col}"></i>${k}</div><div class="v as-amt">${now == null ? "—" : won(now)}</div><div class="d">${lvDelta(now, base)}</div></div>`;
+  $("#lv-stats").innerHTML = stat("합계", LV_COL.all, sNow == null && cNow == null ? null : allNow, B.s == null && B.c == null ? null : allBase)
+    + stat("📈 주식 계좌", LV_COL.s, sNow, B.s) + stat("🪙 코인 계좌", LV_COL.c, cNow, B.c);
+  const box = $("#lv-charts");
+  box.className = "lv-charts" + (lvMode === "split" ? " split" : "");
+  if (lvMode === "split") box.innerHTML = lvChart(H.map(p => [p[0], p[1]]), LV_COL.s, "📈 주식 계좌 (주식+현금)", B.s) + lvChart(H.map(p => [p[0], p[2]]), LV_COL.c, "🪙 코인 계좌", B.c);
+  else box.innerHTML = lvChart(H.map(p => [p[0], p[1] == null && p[2] == null ? null : (p[1] ?? B.s ?? 0) + (p[2] ?? B.c ?? 0)]), LV_COL.all, "합계 (주식 계좌 + 코인 계좌)", B.s == null && B.c == null ? null : allBase);
+  lvHover(box);
 }
 </script>
 </body>

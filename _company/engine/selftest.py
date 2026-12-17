@@ -1343,7 +1343,7 @@ def 이PC_관리_상태와_작업():
 @case
 def 개선_되돌리기는_뒤에_바뀐_파일이면_막음():
     import json as _j
-    import tempfile
+    import tempfile, time
     from . import improve as im
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
@@ -1370,7 +1370,7 @@ def 개선_되돌리기는_뒤에_바뀐_파일이면_막음():
 
 @case
 def 채팅_설정은_바로_적용_되돌리기는_원래값으로_실전은_불가():
-    import tempfile
+    import tempfile, time
     from . import autotrade as at
     with tempfile.TemporaryDirectory() as d:
         orig, ev = at.CONFIG, at.event
@@ -1440,6 +1440,21 @@ def 내자산_토스_코인_합계_조회만():
     assert t["pl"] == 850000 - 900000 and t["day_rate"] == 1.2, t
     src = Path(assets.__file__).read_text(encoding="utf-8")
     assert not any(w in src for w in ("place_order", "cancel", "order(", "notify", "gitsync", "report")), "자산 화면은 조회만 · 밖으로 안 보냄"
+    # 📡 실시간 변동 기록: 20초 간격 · 못 받은 쪽은 None · _cache 에만 저장
+    import tempfile, time
+    old = (assets.HIST_DIR, dict(assets._hist))
+    try:
+        assets.HIST_DIR = Path(tempfile.mkdtemp()) / "_cache" / "assets_hist"
+        assets._hist.update(day="", pts=[])
+        t0 = time.mktime(time.strptime("2026-12-17 10:00:00", "%Y-%m-%d %H:%M:%S"))
+        assets.record(100, 50, t0); assets.record(101, 51, t0 + 5); assets.record(None, 52, t0 + 25); assets.record(None, None, t0 + 60)
+        pts = assets._hist["pts"]
+        assert [p[1:] for p in pts] == [[100, 50], [None, 52]], pts
+        assert assets.first(pts, 1) == 100 and (assets.HIST_DIR / "2026-12-17.json").exists()
+        assert len(assets.thin(list(range(1000)), 50)) == 50 and assets.thin([1, 2]) == [1, 2]
+        assert "_cache" in str(old[0])
+    finally:
+        assets.HIST_DIR = old[0]; assets._hist.clear(); assets._hist.update(old[1])
 
 
 def run(verbose: bool = True) -> tuple[int, int, list[str]]:
