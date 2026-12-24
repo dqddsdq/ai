@@ -29,6 +29,7 @@ SYNC_PATHS = ["_company/engine", "_company/tests", "_company/_agents/trader/prom
 NEVER = (".env", "_cache/", "autotrade.json", "sessions/", "improvements.json", "tool_requests.json", "memory.md")
 _lock = threading.Lock()
 STATUS = {"last": "", "msg": "", "ok": None}
+HOOK = {"log": print, "restart": None}   # worker 가 채움 — 성적 요약 올리기 등에서 받은 새 코드도 점검·다시 켜기 하려고
 
 
 def git_exe() -> str | None:
@@ -96,14 +97,25 @@ def push(reason: str = "PC 자동 개선") -> dict:
             rc, out = _git("commit", "-q", "-m", f"{reason} ({datetime.now():%Y-%m-%d %H:%M})")
             if rc:
                 return _set(False, f"커밋 실패: {out[-200:]}")
-        rc, out = _git("pull", "-q", "--rebase", "--autostash", REMOTE, BRANCH, timeout=180)
+        # ⚠️ 예전엔 여기서 그냥 pull --rebase → 새 코드가 점검·다시 켜기 없이 섞여 들어왔음 (앱은 옛 코드로 계속 돎)
+        rc, out = _git("fetch", "-q", REMOTE, BRANCH, timeout=180)
         if rc:
-            _git("rebase", "--abort")
-            return _set(False, "GitHub 쪽과 같은 곳이 바뀌어서 지금은 안 올렸어요 — 바로 이어서 받기에서 정리해요")
+            return _set(False, f"GitHub 접속 실패 (인터넷·로그인 확인): {out[-200:]}")
+        got = None
+        _, behind = _git("rev-list", "--count", f"HEAD..{REMOTE}/{BRANCH}")
+        if behind.strip() not in ("", "0"):
+            got = _integrate(HOOK["log"])   # 새 코드 받기 → 자체 점검 → 실패면 되돌림
+            if not got["ok"]:
+                return _set(False, got["message"] + " — 그래서 이번엔 안 올렸어요")
         rc, out = _git("push", "-q", REMOTE, f"HEAD:{BRANCH}", timeout=180)
         if rc:
-            return _set(False, f"올리기 실패 (GitHub 로그인 필요할 수 있어요): {out[-200:]}")
-        return _set(True, "GitHub 에 올렸어요" + (f" (키·기록 파일 {len(bad)}개는 빼고)" if bad else ""))
+            _set(False, f"올리기 실패 (GitHub 로그인 필요할 수 있어요): {out[-200:]}")
+        else:
+            _set(True, "GitHub 에 올렸어요" + (f" (키·기록 파일 {len(bad)}개는 빼고)" if bad else "") + (f" · {got['message']}" if got else ""))
+        res = {"ok": not rc, "message": STATUS["msg"]}
+    if got:
+        _after(got, HOOK["log"], HOOK["restart"])
+    return res
 
 
 def _take_github(log=print) -> str:
@@ -137,7 +149,44 @@ def pull_and_check(log=print, restart=None) -> dict:
             return _set(False, f"받기 실패: {out[-200:]}")
         _, behind = _git("rev-list", "--count", f"HEAD..{REMOTE}/{BRANCH}")
         if behind.strip() in ("", "0"):
-            return _set(True, "이미 최신이에요")
+            if RUN_REV[0] and _engine_rev() != RUN_REV[0] and _code_changed(RUN_REV[0]):   # 받긴 했는데 앱은 아직 옛 코드 → 점검 후 다시 켜기
+                got = _integrate(log, since=RUN_REV[0])
+                _set(got["ok"], got["message"])
+            else:
+                return _set(True, "이미 최신이에요")
+        else:
+            got = _integrate(log)
+            _set(got["ok"], got["message"])
+    if got["ok"]:
+        _after(got, log, restart)
+    return {"ok": got["ok"], "message": got["message"]}
+
+
+RUN_REV = [""]   # 앱이 켜질 때의 코드 버전 (worker 가 채움)
+
+
+def _code_changed(rev: str) -> bool:
+    rc, changed = _git("diff", "--name-only", rev, "HEAD")
+    return not rc and any(f.startswith("_company/engine/") for f in changed.splitlines())
+
+
+def _after(got: dict, log, restart) -> None:
+    log("🔄 " + got["message"])
+    try:
+        from . import notify
+        notify.send("🔄 " + got["message"])
+    except Exception:
+        pass
+    if got.get("code") and restart:
+        restart()
+
+
+def _integrate(log=print, since: str = "") -> dict:
+    """(잠금 잡은 채로 · fetch 끝난 뒤) GitHub 새 코드 합치기 → 자체 점검·시나리오 → 실패면 받기 전으로 되돌림
+    since: 이미 받아 둔(점검 안 된) 코드면 그 전 버전 — 합치기는 건너뛰고 점검만"""
+    if since:
+        before, backup = since, ""
+    else:
         before = _engine_rev()
         _git("add", "-A", "--", *[p for p in SYNC_PATHS if (ROOT / p).exists()])   # 내 쪽 변경은 먼저 커밋해서 안 잃게
         _staged_safe()
@@ -149,35 +198,26 @@ def pull_and_check(log=print, restart=None) -> dict:
             _git("rebase", "--abort")
             backup = _take_github(log)
             if not backup:
-                return _set(False, "새 코드와 PC 코드가 같은 곳이 달라서 못 합쳤고, PC 변경 백업 올리기도 실패했어요 — 지금 코드 그대로 계속 돌아요")
-        _, changed = _git("diff", "--name-only", before, "HEAD")
-        code = any(f.startswith("_company/engine/") for f in changed.splitlines())
-        r = subprocess.run([sys.executable, "-B", "-m", "engine.selftest"], cwd=COMPANY_DIR, capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=300)
-        if not r.returncode and (COMPANY_DIR / "tests" / "scenarios.py").exists():   # 🧪 매매 흐름 시나리오도
-            r = subprocess.run([sys.executable, "-B", "-m", "tests.scenarios"], cwd=COMPANY_DIR, capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=600)
-        if r.returncode:
-            if _git("reset", "-q", "--keep", before)[0] and backup:
-                _git("reset", "-q", "--mixed", before)
-                _git("checkout", before, "--", *[p for p in SYNC_PATHS if _git("cat-file", "-e", f"{before}:{p}")[0] == 0])
-            tail = (r.stdout or "").strip().splitlines()[-1:] or [""]
-            return _set(False, f"받은 코드가 자체 점검·시나리오 시험에 실패해서 되돌렸어요 ({tail[0][:80]})")
-        n = len(changed.splitlines())
-        msg = f"GitHub 새 코드 받음 ({n}개 파일)" + (" → 앱 다시 켜요" if code else "")
-        if backup:
-            code = True
-            msg += f" · ⚠️ PC 자동 개선 변경이 겹쳐서 GitHub '{backup}' 에 보관했어요 — Claude 에게 '백업 합쳐줘' 라고 하면 합쳐요"
-        _set(True, msg)
-    log("🔄 " + msg)
-    try:
-        from . import notify
-        notify.send("🔄 " + msg)
-    except Exception:
-        pass
-    if code and restart:
-        restart()
-    return {"ok": True, "message": msg}
+                return {"ok": False, "message": "새 코드와 PC 코드가 같은 곳이 달라서 못 합쳤고, PC 변경 백업 올리기도 실패했어요 — 지금 코드 그대로 계속 돌아요"}
+    _, changed = _git("diff", "--name-only", before, "HEAD")
+    code = any(f.startswith("_company/engine/") for f in changed.splitlines())
+    r = subprocess.run([sys.executable, "-B", "-m", "engine.selftest"], cwd=COMPANY_DIR, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=300)
+    if not r.returncode and (COMPANY_DIR / "tests" / "scenarios.py").exists():   # 🧪 매매 흐름 시나리오도
+        r = subprocess.run([sys.executable, "-B", "-m", "tests.scenarios"], cwd=COMPANY_DIR, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=600)
+    if r.returncode:
+        if _git("reset", "-q", "--keep", before)[0] and backup:
+            _git("reset", "-q", "--mixed", before)
+            _git("checkout", before, "--", *[p for p in SYNC_PATHS if _git("cat-file", "-e", f"{before}:{p}")[0] == 0])
+        tail = (r.stdout or "").strip().splitlines()[-1:] or [""]
+        return {"ok": False, "message": f"받은 코드가 자체 점검·시나리오 시험에 실패해서 되돌렸어요 ({tail[0][:80]})"}
+    n = len(changed.splitlines())
+    msg = f"GitHub 새 코드 받음 ({n}개 파일)" + (" → 앱 다시 켜요" if code else "")
+    if backup:
+        code = True
+        msg += f" · ⚠️ PC 자동 개선 변경이 겹쳐서 GitHub '{backup}' 에 보관했어요 — Claude 에게 '백업 합쳐줘' 라고 하면 합쳐요"
+    return {"ok": True, "message": msg, "code": code}
 
 
 def sync_now(log=print, restart=None) -> dict:
@@ -189,6 +229,11 @@ def sync_now(log=print, restart=None) -> dict:
 
 def worker(log=print, restart=None, every: int = 3600) -> None:
     """1시간마다 올리기·받기 (절대 안 죽음)"""
+    HOOK.update(log=log, restart=restart)
+    try:
+        RUN_REV[0] = _engine_rev() if (ROOT / ".git").exists() and git_exe() else ""
+    except Exception:
+        pass
     time.sleep(120)
     while True:
         try:
