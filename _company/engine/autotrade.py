@@ -2001,7 +2001,7 @@ def run_once(force: bool = False, exits_only: bool = False) -> dict:
             elif minutes is not None and first + 5 <= minutes <= 360 and (slots or c.get("shadow_on") or c.get("arena_on")):
                 # 🔎 실전 자리가 다 차도 찾기는 계속 (그림자·AI 리그는 따로 사고팔며 배움 · 보유 종목도 후보로 넘겨 '이익 보고 판 뒤 다시 사기' 를 시험)
                 # 실전 엔진은 '이미 N종목 보유' 관문과 보유 종목은 매도 신호만 보는 규칙으로 그대로 안 넘침
-                scan_cfg = {**c, "max_order_krw": caps["order"], "usd_krw": fx, "pick_count": int(c["pick_count"]) + len(pos)}
+                scan_cfg = {**c, "max_order_krw": scan_order_cap(caps, lane_caps), "usd_krw": fx, "pick_count": int(c["pick_count"]) + len(pos)}
                 # 급등 + 초반 돌파 감지 (옆 스레드 · 기다리는 동안 손절 확인 계속)
                 t_scan = time.time()
                 (r, br), n_ = _guarded(market, lambda: (picker.surge_scan(scan_cfg, log=_log_fn, exclude=set(c["exclude"])),
@@ -4175,6 +4175,12 @@ _lap_warn = {"US": 0.0, "KR": 0.0}      # 지연 경고 마지막 시각 (3분�
 
 
 _diag: dict = {"US": {}, "KR": {}}      # 🩺 전체 매매 바퀴 기록 (성적 요약 'health' 로 · 종목·금액 없음)
+
+
+def scan_order_cap(caps: dict, lane_caps: dict) -> float:
+    """🔎 급등 후보 찾기의 가격 상한 = 실전 1회 주문 한도와 급등 AI(가상 장부일 수 있음) 1회 주문 한도 중 큰 쪽.
+    실전 예산만 쓰면 실전 현금이 적을 때 가격 상한이 너무 낮아 가상 후보까지 0건이 됐음 (실제 주문 크기는 따로 각 장부 한도로 정함)"""
+    return max(float(caps.get("order") or 0), float((lane_caps.get("surge") or {}).get("order") or 0))
 
 
 def _note_full(m: str, r: dict) -> None:

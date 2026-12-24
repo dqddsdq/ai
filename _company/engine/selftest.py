@@ -1432,6 +1432,16 @@ def 손절_1초_감시는_조회만_선에_닿으면_바로_깨움():
 
 
 @case
+def 급등_후보_가격상한은_실전과_가상_중_큰_쪽():
+    from . import autotrade as at
+    assert at.scan_order_cap({"order": 2000}, {"surge": {"order": 300000}}) == 300000, "실전 현금이 적으면 가상 후보까지 0건"
+    assert at.scan_order_cap({"order": 500000}, {"surge": {"order": 100000}}) == 500000
+    assert at.scan_order_cap({"order": 0}, {}) == 0
+    src = Path(at.__file__).read_text(encoding="utf-8")
+    assert '"max_order_krw": scan_order_cap(caps, lane_caps)' in src, "급등 후보 찾기가 실전 한도만 씀"
+
+
+@case
 def 내자산_토스_코인_합계_조회만():
     from . import assets
     h = {"items": [{"symbol": "AAPL", "name": "애플", "quantity": 2, "averagePurchasePrice": {"usd": 100}, "lastPrice": {"usd": 110}, "currency": "USD"},
