@@ -520,6 +520,12 @@ def 반복_교훈_3번이면_규칙_반영_제안_독립_표본():
     assert not arena._qualified(lucky, 20), "대박 한 종목으로 실전 자격"
     dup = {"trades": [{"sym": "S", "day": "1", "ret": 1.0} for _ in range(30)]}
     assert not arena._qualified(dup, 20), "같은 종목·같은 날 중복을 30건으로 셈"
+    # 💰 한 달 목표(+25%)가 높아도 '꾸준히 플러스'면 실전 자격 · 앞 절반 마이너스(한때 운)면 안 됨
+    steady = {"trades": [{"sym": f"S{j}", "day": str(j), "ret": (2.0 if j % 3 else -1.0)} for j in range(30)]}
+    assert arena._qualified(steady, 20, -0.5, 0.3, 14, 30, 25.0, 1 / 3), "꾸준히 플러스인데 한 달 +25% 못 채웠다고 실전 막힘"
+    late = {"trades": [{"sym": f"T{j}", "day": str(j), "ret": (-1.0 if j < 15 else 3.0)} for j in range(30)]}
+    assert not arena._qualified(late, 20, -0.5, 0.3, 14, 30, 25.0, 1 / 3), "앞 절반 마이너스인데 실전 자격"
+    assert not arena._qualified({"trades": steady["trades"][:10]}, 20, -0.5, 0.3, 14, 30, 25.0, 1 / 3), "거래 적은데 실전 자격"
 
 
 @case

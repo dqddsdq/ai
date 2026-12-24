@@ -64,6 +64,7 @@ CTRL_P_DEFAULT = 0.35   # 참가자들이 '산다'고 한 비율을 아직 모�
 
 HALF_LIFE_DAYS = 14     # 기본: 14일 지난 거래는 절반 무게
 SIT_MIN = 8             # 상황별 판단에 쓸 최소 거래 수
+PROOF_MONTH_PCT = 0.5   # 💰 실전 자격 30일 누적 최소 (+25% 같은 '한 달 목표'를 그대로 쓰면 아무도 못 넘어 실전이 영영 안 열렸음)
 CTRL_MARGIN = 0.3       # 기본: 대조군보다 평균 +0.3%p 이상이어야 실력으로 인정
 CTRL_MIN_N = 20         # 대조군 끝난 거래(독립 표본)가 이만큼 미만이면 비교 기준이 불안정
 CTRL_SHORT_EXTRA = 0.5  # 그동안은 실전 자격에 대조군 대비 여유 폭을 이만큼(%p) 더 요구 (기준이 약해지진 않음)
@@ -772,9 +773,11 @@ def _qualified(a: dict, min_n: int, ctrl_avg: float = 0.0, margin: float = CTRL_
     + 운 거르기(무작위 대조군보다 나음 · 제일 크게 번 종목 하나 빼도 플러스)"""
     if ctrl_n is not None and ctrl_n < CTRL_MIN_N:   # 대조군 표본이 적으면 비교 기준이 불안정 → 여유 폭을 더 요구
         margin += CTRL_SHORT_EXTRA
-    if target is not None:
+    if target is not None:   # 한 달 목표가 아주 높아도 기준은 '꾸준히 플러스' 까지만 (min(목표, PROOF_MONTH_PCT))
         ts = _month_ts(a)
-        if len(ts) < min_n or month_ret(a, frac)[0] < target or _wavg(ts, half_life) <= max(0.0, ctrl_avg) + margin:
+        h = len(ts) // 2
+        if len(ts) < min_n or month_ret(a, frac)[0] < min(target, PROOF_MONTH_PCT) or _wavg(ts, half_life) <= max(0.0, ctrl_avg) + margin \
+                or not (_avg(ts) > 0 and _avg(ts[:h]) > 0 and _avg(ts[h:]) > 0):   # 앞·뒤 절반 모두 플러스 (한때 운 좋았던 것 거르기)
             return False
     else:
         ts = _indep([t for t in a["trades"] if not t.get("hot")])[-max(min_n, 30):]   # 🚀 30%↑ 급등 후보 가상 거래는 실전 자격에서 뺌 (실전은 그 구간을 안 삼)

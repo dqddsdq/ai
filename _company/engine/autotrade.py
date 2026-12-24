@@ -44,7 +44,7 @@ CONFIG = SHARED_DIR / "autotrade.json"
 STATE = COMPANY_DIR / "_cache" / "autotrade_state.json"
 KST = timezone(timedelta(hours=9))
 DEFAULTS = {
-    "v": 12,                        # 설정 형식 버전 (예전 기본값 자동 갱신용)
+    "v": 13,                        # 설정 형식 버전 (예전 기본값 자동 갱신용)
     "mode": "off",
     "markets": ["US", "KR"],       # 동시에 돌릴 시장 (국장 09:00~15:30 · 미장 프리장 포함 저녁~새벽, 시장마다 기록·한도·정지 따로)
     "market": "US",                # (내부용) 지금 처리 중인 시장 — 설정 화면에서는 markets 를 씀
@@ -384,7 +384,10 @@ def config() -> dict:
             out["coin_live_budget_krw"] = 0
         if c.get("coin_live_max_loss_pct") == 5:
             out["coin_live_max_loss_pct"] = 0
-    out["v"] = 12
+    if int(c.get("v", 1)) < 13:   # 🔎 급등 최소 상승률 20%↑ 로 올라가 국장·미장 후보가 2주 넘게 0개 → 10% 로 (사장님 확인 · 되돌릴 수 있음)
+        if float(c.get("surge_min_change_pct") or 0) >= 20:
+            out["surge_min_change_pct"] = 10.0
+    out["v"] = 13
     return out
 
 
