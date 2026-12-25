@@ -132,7 +132,24 @@ def build(market: str) -> dict:
             errs[k] = errs.get(k, 0) + 1
     rep["errors_recent"] = errs
     rep["health"] = _health(at, market, evs)
+    rep["health"]["improve"] = _improve_health()
     return rep
+
+
+def _improve_health() -> list:
+    """🛠️ 최근 개선 작업 상태·실패 이유 (Claude 가 원인 보려고) — 긴 문자열(키·토큰처럼 보이는 것)·숫자 금액은 가림"""
+    try:
+        from . import improve as im
+        out = []
+        for r in sorted(im._load(), key=lambda r: r.get("time") or "")[-6:]:
+            why = ""
+            if r.get("status") in ("failed", "blocked", "conflict"):
+                why = re.sub(r"[A-Za-z0-9_\-]{24,}", "…", str(r.get("summary") or ""))
+                why = re.sub(r"\d{1,3}(,\d{3})+원?", "#", why)[-240:]
+            out.append({"t": (r.get("time") or "")[:16], "status": r.get("status"), "tries": r.get("tries"), "why": why})
+        return out
+    except Exception as e:
+        return [{"err": type(e).__name__}]
 
 
 def _health(at, market: str, evs: list) -> dict:
