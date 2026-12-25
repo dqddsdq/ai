@@ -4487,6 +4487,13 @@ def _calendar_open(market: str, day: str):
         r = toss._get(f"/api/v1/market-calendar/{market}", date=day)
     except toss.TossError:
         return None
+    td = r.get("today") if isinstance(r, dict) else None
+    if isinstance(td, dict):   # 토스 공식 형식: today 의 정규장이 null 이면 휴장 (국장은 integrated 안에, 미장은 바로 아래)
+        if str(td.get("date") or "")[:10] != day:
+            return None
+        if "integrated" in td:
+            return bool((td["integrated"] or {}).get("regularMarket"))
+        return bool(td["regularMarket"]) if "regularMarket" in td else None
     items = r if isinstance(r, list) else [r] if isinstance(r, dict) else []
     for it in items:
         if not isinstance(it, dict):

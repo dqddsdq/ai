@@ -1470,6 +1470,38 @@ def 급등_후보_가격상한은_실전과_가상_중_큰_쪽():
 
 
 @case
+def 휴장일은_토스_공식_형식으로_알아봄():
+    from . import autotrade as at, toss
+    ses = {"startTime": "x", "endTime": "y"}
+    o = toss._get
+    try:
+        def op(market, today, day="2026-12-25"):
+            toss._get = lambda path, **k: {"today": today, "previousBusinessDay": {"date": "2026-12-24"}, "nextBusinessDay": {"date": "2026-12-28"}}
+            return at._calendar_open(market, day)
+        d = {"date": "2026-12-25"}
+        assert op("KR", {**d, "integrated": None}) is False, "국장 휴장일을 못 알아봄"
+        assert op("KR", {**d, "integrated": {"preMarket": None, "regularMarket": ses}}) is True, "프리장만 쉬는 날을 휴장으로 봄"
+        assert op("US", {**d, "dayMarket": None, "preMarket": None, "regularMarket": None, "afterMarket": None}) is False, "미장 휴장일을 못 알아봄"
+        assert op("US", {**d, "regularMarket": ses}) is True
+        assert op("KR", {"date": "2026-12-24", "integrated": None}) is None, "다른 날짜로 휴장 판단"
+        assert op("KR", d) is None, "정보가 없는데 휴장으로 판단"
+    finally:
+        toss._get = o
+
+
+@case
+def 초반돌파는_상위_종목만_1분봉_확인():
+    from . import picker
+    rows = {f"S{i}": {"prev": 100.0} for i in range(1000)}
+    px = {f"S{i}": 90.0 + i * 0.02 for i in range(1000)}   # -10% ~ +9.98%
+    got = picker.breakout_shortlist(px, rows)
+    assert len(got) == picker.BREAKOUT_SCAN_MAX <= 100, "1분봉 조회가 너무 많아 한 바퀴가 몇 분"
+    assert all(106.0 < p < 108.0 for p in got.values()), "많이 오른 순·+8% 미만이 아님"
+    assert picker.breakout_shortlist({"S0": 0, "S1": 101.0}, rows) == {"S1": 101.0}
+    assert "breakout_shortlist(prices, rows)" in Path(picker.__file__).read_text(encoding="utf-8")
+
+
+@case
 def 내자산_토스_코인_합계_조회만():
     from . import assets
     h = {"items": [{"symbol": "AAPL", "name": "애플", "quantity": 2, "averagePurchasePrice": {"usd": 100}, "lastPrice": {"usd": 110}, "currency": "USD"},

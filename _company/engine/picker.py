@@ -641,6 +641,16 @@ def pullback_rebound(pb: dict, price: float) -> str:
 
 
 # ── 초반 돌파 감지 (1분봉 기준 VWAP 돌파) ──
+BREAKOUT_SCAN_MAX = 80    # 초반 돌파 때 1분봉까지 확인할 최대 종목 수 (약 8초 · 12/25 전 종목 확인으로 한 바퀴 114초 걸림)
+
+
+def breakout_shortlist(prices: dict, rows: dict, limit: int = BREAKOUT_SCAN_MAX) -> dict:
+    """이미 받은 현재가로 먼저 거르기: 오늘 등락률 +8% 미만(아래 조건 ③과 같음) 중 많이 오른 순 limit 개"""
+    chg = {s: (p / rows[s]["prev"] - 1) * 100 for s, p in prices.items() if p and rows[s]["prev"]}
+    top = sorted((s for s, c in chg.items() if c < 8.0), key=lambda s: -chg[s])[:limit]
+    return {s: prices[s] for s in top}
+
+
 def early_breakout_scan(cfg: dict, log=print, exclude: set[str] | None = None) -> dict:
     """초반 돌파 감지: 1분봉 기준 최근 60분 평균 거래량 대비 크게 증가 + VWAP 위로 돌파 + 오늘 등락률 +8% 미만 후보.
     (강한 거래량 동반 초반 상승이 실제 급등 기회 신호인지 검증용)"""
@@ -666,6 +676,9 @@ def early_breakout_scan(cfg: dict, log=print, exclude: set[str] | None = None) -
             prices.update({k: v["price"] for k, v in toss.prices(chunk).items()})
         except toss.TossError as e:
             log(f"   현재가 일부 실패: {e}")
+
+    n_all = len(prices)
+    prices = breakout_shortlist(prices, rows)   # ⚡ 1분봉은 종목마다 1번 조회(초당 10건) → 전 종목이면 한 바퀴 2분
 
     today_str = session_date(market)
     picks = []
@@ -755,5 +768,5 @@ def early_breakout_scan(cfg: dict, log=print, exclude: set[str] | None = None) -
             pass
         picks.append(c)
 
-    note = f"{t:%H:%M} 초반 돌파: {len(prices)}개 중 {len(results)}개 감지 → {len(picks)}개"
+    note = f"{t:%H:%M} 초반 돌파: {n_all}개 중 상위 {len(prices)}개 확인 → {len(results)}개 감지 → {len(picks)}개"
     return {"day": today_str, "time": t.strftime("%H:%M"), "picks": picks, "note": note, "strategy": "breakout", "market": market}
