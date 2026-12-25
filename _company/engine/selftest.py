@@ -1432,6 +1432,34 @@ def 손절_1초_감시는_조회만_선에_닿으면_바로_깨움():
 
 
 @case
+def 클로드_코드는_API키_없이_실행_403이면_저장토큰_빼고_재시도():
+    import os
+    from . import providers as pv
+    old = (dict(os.environ), pv._drop_token[0])
+    try:
+        os.environ.update(ANTHROPIC_API_KEY="k", ANTHROPIC_BASE_URL="u", CLAUDE_CODE_OAUTH_TOKEN="t"); pv._drop_token[0] = False
+        e = pv.cli_env()
+        assert "ANTHROPIC_API_KEY" not in e and "ANTHROPIC_BASE_URL" not in e and e.get("CLAUDE_CODE_OAUTH_TOKEN") == "t"
+        assert not pv.note_forbidden("timeout") and pv.note_forbidden('API Error: 403 {"type":"permission_error"}')
+        assert "CLAUDE_CODE_OAUTH_TOKEN" not in pv.cli_env() and not pv.note_forbidden("403")   # 한 번만
+        calls = []
+        def once(*a, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                raise pv.ProviderError("Claude Code 오류 (코드 1): 403 permission_error")
+            return "ok"
+        o = pv._chat_claudecode_once; pv._chat_claudecode_once = once; pv._drop_token[0] = False
+        try:
+            assert pv._chat_claudecode(None, "", [], None, None, False) == "ok" and len(calls) == 2
+        finally:
+            pv._chat_claudecode_once = o
+        src = (Path(pv.__file__).parent / "improve.py").read_text(encoding="utf-8")
+        assert "env=pv.cli_env()" in src, "개선 작업도 API 키 빼고 실행"
+    finally:
+        os.environ.clear(); os.environ.update(old[0]); pv._drop_token[0] = old[1]
+
+
+@case
 def 급등_후보_가격상한은_실전과_가상_중_큰_쪽():
     from . import autotrade as at
     assert at.scan_order_cap({"order": 2000}, {"surge": {"order": 300000}}) == 300000, "실전 현금이 적으면 가상 후보까지 0건"

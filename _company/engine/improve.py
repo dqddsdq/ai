@@ -262,7 +262,7 @@ def run(job_id: str, on_text=None, on_activity=None, model: str | None = None) -
         cmd += ["--model", model.split(":", 1)[-1]]
     err_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err_file, text=True,
-                            encoding="utf-8", errors="replace", cwd=box,
+                            encoding="utf-8", errors="replace", cwd=box, env=pv.cli_env(),   # API 키 안 섞이게 (403 방지)
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     timer = threading.Timer(TIMEOUT, proc.kill)
     timer.daemon = True
@@ -280,8 +280,12 @@ def run(job_id: str, on_text=None, on_activity=None, model: str | None = None) -
     err = err_file.read()[-400:]
     err_file.close()   # 윈도우: 안 닫으면 개선할 때마다 임시 파일 핸들이 남음
     if proc.returncode or is_error:
-        _update(job_id, status="failed", summary=(final or err or "개발 AI 오류")[:1000])
-        raise pv.ProviderError(f"개발 AI 오류: {(final or err)[:300]}")
+        msg = (final or err or "개발 AI 오류")
+        if pv.is_forbidden(msg):   # 403: 저장 토큰을 빼고 다음 자동 재시도는 PC 로그인으로
+            retry = pv.note_forbidden(msg)
+            msg += (" → 저장된 Claude 토큰을 빼고 20분 뒤 PC 로그인으로 다시 해요" if retry else pv.FORBIDDEN_HINT)
+        _update(job_id, status="failed", summary=msg[:1000])
+        raise pv.ProviderError(f"개발 AI 오류: {msg[:400]}")
     files = changes(job_id)
     checks = _checks(box, files)
     ok = all(c["ok"] for c in checks)

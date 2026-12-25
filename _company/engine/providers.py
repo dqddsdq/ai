@@ -303,11 +303,49 @@ def _with_images_claude(messages: list[Message], images: list[str]) -> list[Mess
     return messages[:-1] + [{"role": "user", "content": blocks}]
 
 
+# 🔑 Claude Code(구독 로그인) 실행 환경: .env 의 API 키가 섞이면 CLI 가 구독 대신 그 키로 가서 403(권한 없음)이 남
+_CLI_DROP = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
+_drop_token = [False]   # 저장해 둔 토큰(CLAUDE_CODE_OAUTH_TOKEN)이 403 을 내면 그다음부턴 빼고 PC 로그인으로
+
+
+def cli_env() -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in _CLI_DROP}
+    if _drop_token[0]:
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+    return env
+
+
+def is_forbidden(text: str) -> bool:
+    t = str(text).lower()
+    return "403" in t or "permission_error" in t or "forbidden" in t or "not allowed" in t
+
+
+def note_forbidden(text: str) -> bool:
+    """403 이면 다음부턴 저장 토큰을 빼고 PC 로그인으로 (바뀌었으면 True → 한 번 더 시도할 가치 있음)"""
+    if is_forbidden(text) and os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") and not _drop_token[0]:
+        _drop_token[0] = True
+        return True
+    return False
+
+
+FORBIDDEN_HINT = (" → 🔑 403(권한 없음) 해결: ① 왼쪽 '이 PC' → 'Claude 다시 로그인' ② 🧰 도구 화면에 Claude 토큰을 넣었다면 지우기"
+                  " ③ Claude 구독이 끝났는지 확인")
+
+
 # 사장님 PC 의 Claude Code 플러그인(코딩용 말투·지시 주입)이 앱 AI 답에 섞이지 않게
 NO_USER_PLUGINS = '{"enabledPlugins": {"ponytail@ponytail": false}}'
 
 
 def _chat_claudecode(spec, system, messages, on_text, effort, web, images=(), timeout=None, on_activity=None):
+    try:
+        return _chat_claudecode_once(spec, system, messages, on_text, effort, web, images, timeout, on_activity)
+    except ProviderError as e:
+        if note_forbidden(str(e)):   # 저장 토큰이 막혔으면 PC 로그인으로 한 번 더
+            return _chat_claudecode_once(spec, system, messages, on_text, effort, web, images, timeout, on_activity)
+        raise
+
+
+def _chat_claudecode_once(spec, system, messages, on_text, effort, web, images=(), timeout=None, on_activity=None):
     exe = claude_cli()
     if not exe:
         raise ProviderError(LOGIN_HELP)
@@ -351,7 +389,7 @@ def _chat_claudecode(spec, system, messages, on_text, effort, web, images=(), ti
     # stderr 는 파일로 받음: 파이프로 받으면 윈도우에서 버퍼가 차서 멈출 수 있음
     err_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err_file,
-                            text=True, encoding="utf-8", errors="replace", cwd=os.getcwd(),
+                            text=True, encoding="utf-8", errors="replace", cwd=os.getcwd(), env=cli_env(),
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     limit = timeout or CLAUDECODE_TIMEOUT
     timed_out = threading.Event()
@@ -383,6 +421,8 @@ def _chat_claudecode(spec, system, messages, on_text, effort, web, images=(), ti
         detail = err or (final if is_error else "") or locals().get("text", "")[-300:] or "메시지 없음"
         hint = (" → 🔑 해결: 왼쪽 '이 PC' 화면 → 'Claude 다시 로그인' 버튼"
                 if any(w in str(detail).lower() for w in ("authenticate", "login", "auth login", "oauth", "unauthorized")) else "")
+        if is_forbidden(detail):
+            hint = FORBIDDEN_HINT
         raise ProviderError(f"Claude Code 오류 (코드 {proc.returncode}): {detail}{hint}")
     return (final or text).strip()
 
