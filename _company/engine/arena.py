@@ -769,28 +769,39 @@ def _frac(c: dict | None) -> float:
 
 def _qualified(a: dict, min_n: int, ctrl_avg: float = 0.0, margin: float = CTRL_MARGIN, half_life: float = HALF_LIFE_DAYS,
                ctrl_n: int | None = None, target: float | None = None, frac: float = 1 / 3) -> bool:
+    return not qual_why(a, min_n, ctrl_avg, margin, half_life, ctrl_n, target, frac)
+
+
+def qual_why(a: dict, min_n: int, ctrl_avg: float = 0.0, margin: float = CTRL_MARGIN, half_life: float = HALF_LIFE_DAYS,
+             ctrl_n: int | None = None, target: float | None = None, frac: float = 1 / 3) -> str:
+    """💰 실전 자격에서 떨어진 이유 (통과면 '') — 성적 요약에 남겨 왜 실전이 안 열리는지 보이게"""
     """💰 실전 자격 — target(한 달 목표 %)을 주면: 최근 30일 누적 수익률 ≥ 목표 · 30일 독립 거래 min_n 건↑
     + 운 거르기(무작위 대조군보다 나음 · 제일 크게 번 종목 하나 빼도 플러스)"""
     if ctrl_n is not None and ctrl_n < CTRL_MIN_N:   # 대조군 표본이 적으면 비교 기준이 불안정 → 여유 폭을 더 요구
         margin += CTRL_SHORT_EXTRA
     if target is not None:   # 한 달 목표가 아주 높아도 기준은 '꾸준히 플러스' 까지만 (min(목표, PROOF_MONTH_PCT))
         ts = _month_ts(a)
-        h = len(ts) // 2
-        if len(ts) < min_n or month_ret(a, frac)[0] < min(target, PROOF_MONTH_PCT) or _wavg(ts, half_life) <= max(0.0, ctrl_avg) + margin \
-                or not (_avg(ts) > 0 and _avg(ts[:h]) > 0 and _avg(ts[h:]) > 0):   # 앞·뒤 절반 모두 플러스 (한때 운 좋았던 것 거르기)
-            return False
+        need = min(target, PROOF_MONTH_PCT)
+        if len(ts) < min_n:
+            return f"30일 독립 거래 {len(ts)}/{min_n}건"
+        if month_ret(a, frac)[0] < need:
+            return f"30일 누적 {month_ret(a, frac)[0]:+.2f}% < {need:g}%"
     else:
         ts = _indep([t for t in a["trades"] if not t.get("hot")])[-max(min_n, 30):]   # 🚀 30%↑ 급등 후보 가상 거래는 실전 자격에서 뺌 (실전은 그 구간을 안 삼)
         if len(ts) < min_n:
-            return False
-        h = len(ts) // 2
-        if not (_avg(ts) > 0 and _avg(ts[:h]) > 0 and _avg(ts[h:]) > 0 and _wavg(ts, half_life) > max(0.0, ctrl_avg) + margin):
-            return False
+            return f"거래 {len(ts)}/{min_n}건"
+    h = len(ts) // 2
+    if not (_avg(ts) > 0 and _avg(ts[:h]) > 0 and _avg(ts[h:]) > 0):   # 앞·뒤 절반 모두 플러스 (한때 운 좋았던 것 거르기)
+        return f"평균 {_avg(ts):+.2f}% · 앞 절반 {_avg(ts[:h]):+.2f}% · 뒤 절반 {_avg(ts[h:]):+.2f}% (모두 플러스여야)"
+    if _wavg(ts, half_life) <= max(0.0, ctrl_avg) + margin:
+        return f"최근 가중 {_wavg(ts, half_life):+.2f}% ≤ 대조군 기준 {max(0.0, ctrl_avg) + margin:+.2f}%"
     by: dict = {}
     for t in ts:
         by[t.get("sym")] = by.get(t.get("sym"), 0) + t["ret"]
     rest = [t for t in ts if t.get("sym") != max(by, key=by.get)]
-    return bool(rest) and _avg(rest) > 0   # 대박 한 종목으로 1등 방지
+    if not rest or _avg(rest) <= 0:   # 대박 한 종목으로 1등 방지
+        return "제일 크게 번 종목 하나 빼면 마이너스"
+    return ""
 
 
 def _edge(a: dict, ctrl_avg: float, half_life: float) -> float:
@@ -852,6 +863,9 @@ def board(market: str, c: dict | None = None) -> list[dict]:
     live = d.get("live") or []
     weights = d.get("weights") or {}
     ca = _ctrl_avg(d, c)
+    cc = c or {}
+    q_args = (int(cc.get("arena_min_trades", 20)), ca, float(cc.get("arena_ctrl_margin", CTRL_MARGIN)), hl, _ctrl_n(d),
+              float(cc.get("monthly_target_pct", 10)), _frac(c))
     idx = _grade_index(d)
     all_keys = sorted({k for g in d.get("graded") or [] for k in g.get("keys") or []})
 
@@ -866,6 +880,7 @@ def board(market: str, c: dict | None = None) -> list[dict]:
                 "edge": None if is_ctrl or sc["n"] < 5 else round(sc["wavg"] - ca, 2),
                 "sits": sit_stats(a, hl), **sc,
                 "m30": month_ret(a, _frac(c))[0], "m30_n": month_ret(a, _frac(c))[1],   # 📅 최근 30일 누적 (실전 자격 기준)
+                "why_not": "" if is_ctrl else qual_why(a, *q_args),   # 💰 실전 자격 못 받은 이유 ('' = 통과)
                 "ss": sw.view(a["trades"], ret=lambda t: float(t.get("ret") or 0))}   # 📏 표시용 기준 이후 (실전 자격은 그대로)
     rows = sorted((row(a) for a in d["alive"]), key=lambda r: (-(r["n"] >= 5), -r["m30"], -r["wavg"]))
     return rows + [row(d["ctrl"], True)]

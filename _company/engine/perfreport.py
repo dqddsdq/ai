@@ -98,7 +98,7 @@ def build(market: str) -> dict:
         rep["student"] = {}
     try:
         from . import arena
-        rep["arena"] = [{k: r.get(k) for k in ("name", "live", "n", "avg", "wavg", "win", "m30", "m30_n", "edge", "ctrl")}
+        rep["arena"] = [{k: r.get(k) for k in ("name", "live", "n", "avg", "wavg", "win", "m30", "m30_n", "edge", "ctrl", "why_not")}
                         for r in arena.board(market, c)]
     except Exception:
         rep["arena"] = []
