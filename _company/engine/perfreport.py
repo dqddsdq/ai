@@ -146,7 +146,9 @@ def _improve_health() -> list:
             if r.get("status") in ("failed", "blocked", "conflict"):
                 why = re.sub(r"[A-Za-z0-9_\-]{24,}", "…", str(r.get("summary") or ""))
                 why = re.sub(r"\d{1,3}(,\d{3})+원?", "#", why)[-240:]
-            out.append({"t": (r.get("time") or "")[:16], "status": r.get("status"), "tries": r.get("tries"), "why": why})
+            bad = [str(c.get("name", ""))[:40] + ": " + re.sub(r"[A-Za-z0-9_\-]{24,}", "…", str(c.get("detail", "")))[-160:]
+                   for c in r.get("checks") or [] if not c.get("ok")]   # ❌ 어떤 검사에서 막혔는지 (요약보다 이게 원인)
+            out.append({"t": (r.get("time") or "")[:16], "status": r.get("status"), "tries": r.get("tries"), "why": why, "failed_checks": bad[:3]})
         return out
     except Exception as e:
         return [{"err": type(e).__name__}]
