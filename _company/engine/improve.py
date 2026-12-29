@@ -43,6 +43,7 @@ TRADING = {"engine/autotrade.py", "engine/tradelearn.py", "engine/picker.py", "e
 SKIP = {"__pycache__", "archive"}
 RUNTIME = {"_shared/improvements.json", "_shared/tool_requests.json", "_shared/autotrade.json"}   # 실행 중 계속 바뀌는 기록 파일 (복사·비교 안 함)
 TEXT_EXT = {".py", ".md", ".json", ".html", ".txt", ".js", ".css"}
+ASSETS = ("engine/web/app.ico",)   # 복사본에 같이 넣는 그림 파일 (텍스트 아니라 비교 안 함)
 TIMEOUT = 900
 _lock = threading.Lock()
 
@@ -144,6 +145,11 @@ def _make_sandbox(job_id: str) -> Path:
             dst = root / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+    for rel in ASSETS:   # 🖼️ 그림 파일(.ico 등)은 비교·수정 대상은 아니지만 자체 점검이 확인하므로 복사본에만 넣음
+        src = COMPANY_DIR / rel
+        if src.is_file():
+            (box / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, box / rel)
     return box
 
 
